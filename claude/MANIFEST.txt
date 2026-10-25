@@ -1,19 +1,26 @@
 Claude Orchestration Kit — package manifest
-Package version: 1.4.2
+Package version: 1.5.0
 
 Primary entrypoint: agents/orchestrator.md
 Universal contract: CLAUDE.md
 Topic rules: rules/*.md
 Agents: agents/*.md (orchestrator + stage leads + optional leaf workers)
 Skills: skills/*/SKILL.md
-Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/MODEL-AND-CONTEXT.md
+Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
 Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite)
 Settings: settings.json
 Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic); launched with `py -3`
+Vault hooks (1.5.0): hooks/vault_ctl.py (deterministic vault controller; SessionStart + UserPromptSubmit entry points) + hooks/vault_guard.py (PreToolUse confinement for vault-keeper); launched with `py -3`
+Vault agent: agents/vault-keeper.md (Haiku leaf, called only by orchestrator) + skills/vault-protocol/SKILL.md + rules/28-project-vault.md
 MCP: inline-scoped Context7 + major-pinned Playwright; optional Serena documented only
 Plugins: none
 
-Current model policy (1.4.2):
+Project vault (1.5.0):
+- `project-vault/` is an Obsidian-compatible git worktree of branch `obsidian`; the user's branch, index, and HEAD are never touched.
+- `vault-keeper` only writes markdown; hooks/vault_ctl.py does all git, bootstrap, and change detection. CLAUDE_VAULT_DISABLE=1 disables it.
+- vault-keeper calls carry a `VAULT OP:` header, are exempt from the descendant budget, and are capped at 8 per prompt.
+
+Current model policy (1.4.2, unchanged in 1.5.0):
 - Only `claude-sonnet-5-5` and `claude-haiku-5-5` are permitted; all other model IDs and fallback paths are forbidden.
 - The main session, stage leads, and implementation worker use `claude-sonnet-5-5`.
 - Bounded workers and semantic watchdog hooks use `claude-haiku-5-5`.

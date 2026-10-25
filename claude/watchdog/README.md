@@ -11,13 +11,21 @@ background agents, blocks only a completion claim paired with an unresolved `FAI
 via `stop_hook_active`, and fails open on any error. The prompt layer covers `PreToolUse` on `Agent` and `Bash`
 (proportionality, obvious context-dump waste) and `SubagentStop` (stage-role discipline, verification/completion claims).
 
+## Vault bookkeeping
+
+`orchestrator` may also call `vault-keeper` (leaf, Haiku). Those calls carry a `VAULT OP: sync|begin|update|finish`
+header instead of an ORCHESTRATION CONTROL block, are exempt from the descendant budget, and are capped at 8 per
+`prompt_id` by the deterministic guard; the semantic Agent watchdog always allows them. `hooks/vault_guard.py`
+(`PreToolUse` on `Write|Edit|Bash`) confines `vault-keeper` to `project-vault/` and to `vault_ctl.py` commands and is
+inert for every other agent. `SessionStart` and `UserPromptSubmit` run `vault_ctl.py` and never block.
+
 The watchdog does not choose technical solutions and does not require a particular valid implementation strategy.
 
 ## Agent policy
 
 The allowed graph is:
 
-`orchestrator → {research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader}`
+`orchestrator → {research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper}`
 
 Each stage lead may use its own stage tools directly and may optionally spawn:
 - research-lead → research-worker, micro-reader

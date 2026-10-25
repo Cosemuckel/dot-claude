@@ -88,6 +88,15 @@ subagent requirement, task-class consistency, and the per-user-prompt descendant
 provide semantic proportionality review (`PreToolUse` Agent/Bash) and subagent completion review (`SubagentStop`).
 The completion hooks are not independent execution of tests.
 
+### Project vault (1.5.0)
+
+Session memory of what Claude worked on lives in `project-vault/`, an Obsidian-compatible worktree of branch
+`obsidian`. The split is deliberate: a Haiku `vault-keeper` only writes markdown, while every git, bootstrap, and
+change-detection step is deterministic stdlib code (`hooks/vault_ctl.py`) run from hooks, so the check costs no agent
+budget and no orchestrator tools. The orchestrator keeps the single `Agent` tool; `vault-keeper` calls are bookkeeping
+with their own per-prompt cap of 8 and a `VAULT OP:` header. The trade-off is one extra hook process per prompt in
+exchange for reliable detection of user edits. See `VAULT.md` and `rules/28-project-vault.md`.
+
 ## 10. Cost and context control
 
 The dominant optimization is reducing unnecessary context movement, not merely shrinking prompts.

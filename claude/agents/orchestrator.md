@@ -3,7 +3,7 @@ name: orchestrator
 description: >-
   Agent-only main-session router. Dispatches to approved agents, receives their handoffs, routes bounded rework,
   and returns a concise final result. Performs no repository access or other tools itself.
-tools: Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader)
+tools: Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)
 model: claude-sonnet-5-5
 effort: medium
 maxTurns: 32
@@ -59,6 +59,16 @@ research: forbidden | exception-only | allowed
 `budget_after` must equal `budget_before - 1`. The deterministic runtime guard counts every accepted Agent call
 against the task budget, including concurrent calls, so the textual ledger must never be used to reset or replenish it.
 If the remaining runtime budget is zero, stop delegating and report the blocker.
+
+## Project vault
+
+Hooks inject `VAULT: ...` lines into context at session start and on every prompt. Follow
+`.claude/rules/28-project-vault.md`: when the context says the vault is dirty, call `vault-keeper` with
+`VAULT OP: sync`; for CHANGE/DIAGNOSE/AUDIT call `VAULT OP: begin` before the task and `VAULT OP: finish` with
+the testing result afterwards. `vault-keeper` calls carry a `VAULT OP:` header instead of an ORCHESTRATION
+CONTROL block, run one at a time, and do not consume the descendant-agent budget. Pass names and short
+summaries only, never note contents. If the context says `VAULT: disabled` or `unavailable`, tell the user once
+and skip vault steps.
 
 ## Delegation heuristic
 

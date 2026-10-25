@@ -13,6 +13,9 @@ the workflow; complexity controls the descendant-agent budget.
 The budget counts every descendant agent call for the current user task, including stage leads, specialists,
 and `micro-reader`. Direct tool use inside a stage lead does not consume the descendant-agent budget.
 
+`vault-keeper` calls are exempt from this budget: they carry a `VAULT OP: sync|begin|update|finish` header instead
+of the control block below and have a separate cap of 8 calls per prompt (see `28-project-vault.md`).
+
 ## Mandatory orchestration control block
 
 Every `Agent` handoff must include:

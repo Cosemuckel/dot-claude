@@ -13,3 +13,6 @@ Prefer positive task contracts over long prohibitive lists. Keep hard prohibitio
 authority, safety, capability, or stage boundary.
 
 When the result is sufficient and verified, stop.
+
+Exception: the short project-vault status lines defined in `28-project-vault.md` (for example
+`Vault: T-0007 started.`) are required progress markers, not narration.

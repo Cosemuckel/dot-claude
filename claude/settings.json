@@ -6,6 +6,9 @@
     "MAX_MCP_OUTPUT_TOKENS": "12000"
   },
   "permissions": {
+    "allow": [
+      "Bash(py -3 *vault_ctl.py *)"
+    ],
     "deny": [
       "Agent(Explore)",
       "Agent(Plan)",
@@ -13,6 +16,31 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py",
+            "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/hooks/vault_ctl.py", "session-start"],
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py",
+            "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/hooks/vault_ctl.py", "prompt-check"],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Agent",
@@ -29,7 +57,18 @@
             "model": "claude-haiku-5-5",
             "timeout": 15,
             "continueOnBlock": true,
-            "prompt": "You are the semantic orchestration watchdog. A deterministic command hook has already enforced the parent\u2192child graph, named subagent, task-class consistency, and global descendant budget. Inspect the proposed Agent call only for proportionality and task-contract quality.\n\nCheck:\n- TRIVIAL avoids research, planning, playbooks, and unnecessary fan-out.\n- SMALL uses research/planning only for a named blocking fact and does not create avoidable fan-out.\n- MODERATE/COMPLEX delegation has a concrete context-isolation, independent-work, or fresh-verification reason.\n- Research calls state the uncertainty resolved and downstream decision affected.\n- Parallel calls have no shared-write or ordering dependency.\n- `purpose` is concrete rather than decorative.\n\nDo not re-litigate the deterministic graph or budget gate. Do not block a valid technical strategy merely because another strategy is possible.\nReturn JSON only:\n{\"ok\":true}\nor\n{\"ok\":false,\"reason\":\"one concise corrective instruction\"}\n\nHook input:\n$ARGUMENTS"
+            "prompt": "You are the semantic orchestration watchdog. A deterministic command hook has already enforced the parent\u2192child graph, named subagent, task-class consistency, and global descendant budget. Inspect the proposed Agent call only for proportionality and task-contract quality.\n\nCheck:\n- TRIVIAL avoids research, planning, playbooks, and unnecessary fan-out.\n- SMALL uses research/planning only for a named blocking fact and does not create avoidable fan-out.\n- MODERATE/COMPLEX delegation has a concrete context-isolation, independent-work, or fresh-verification reason.\n- Research calls state the uncertainty resolved and downstream decision affected.\n- Parallel calls have no shared-write or ordering dependency.\n- `purpose` is concrete rather than decorative.\n\nCalls to `vault-keeper` carry a `VAULT OP:` header instead of a task ledger. They are bookkeeping, not task work: always return {\"ok\":true} for them.\n\nDo not re-litigate the deterministic graph or budget gate. Do not block a valid technical strategy merely because another strategy is possible.\nReturn JSON only:\n{\"ok\":true}\nor\n{\"ok\":false,\"reason\":\"one concise corrective instruction\"}\n\nHook input:\n$ARGUMENTS"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py",
+            "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/hooks/vault_guard.py"],
+            "timeout": 5
           }
         ]
       },

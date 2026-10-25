@@ -43,3 +43,9 @@ to the task instead of restating general model capabilities.
 
 Do not invent project-specific commands, architecture, conventions, or environment details. Discover them from
 the repository or the relevant project documentation.
+
+## Project vault
+
+Hooks maintain `project-vault/`, an Obsidian-compatible notebook on the git branch `obsidian` (a worktree that
+never touches the user's branch). `vault-keeper` records tasks and incorporates the user's note edits. Protocol:
+`.claude/rules/28-project-vault.md`; user guide: `.claude/docs/VAULT.md`.

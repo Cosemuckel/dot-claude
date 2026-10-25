@@ -10,6 +10,9 @@ success. Testing lead: independently verify the actual result; do not silently f
 Audit lead: investigate and report evidence-backed findings or root causes; never modify the audited target or
 silently enter implementation.
 
+`vault-keeper` is a leaf bookkeeping worker called only by the orchestrator; it writes project-vault notes, never
+touches project source, and delegates nothing.
+
 Category leads may delegate to specialists when workload is large. Specialists are leaf workers and do not
 create new delegation layers.
 

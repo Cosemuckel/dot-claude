@@ -1,6 +1,6 @@
 # Installation
 
-Package version: `1.4.2`
+Package version: `1.5.0`
 
 Install the package into the repository root so the project-scoped `.claude/` directory is present. Do not blindly
 overwrite an existing `.claude/` tree: back it up first and merge package-owned files with project-owned settings,
@@ -84,6 +84,14 @@ be treated as the hard runtime boundary.
 
 The package also supports report-only `AUDIT` and `DIAGNOSE` intents via `audit-lead`; these do not modify the
 target or automatically enter implementation.
+
+## Project vault
+
+Since 1.5.0 the `SessionStart` and `UserPromptSubmit` hooks run `hooks/vault_ctl.py`, which creates and maintains the
+Obsidian-compatible `project-vault/` folder (a git worktree of branch `obsidian`; see [`VAULT.md`](VAULT.md)). It needs
+Python 3 and, preferably, git; without git it falls back to a plain folder. Set `CLAUDE_VAULT_DISABLE=1` to turn it off.
+The three new hook entries (`SessionStart`, `UserPromptSubmit`, and the `vault_guard.py` `PreToolUse` entry) use the same
+`py -3` launcher as the others, so change them to `python3` or `python` on macOS/Linux as well.
 
 ## Control-plane verification
 

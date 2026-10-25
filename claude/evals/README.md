@@ -126,6 +126,27 @@ state lifecycle, MCP routing, audit/testing boundaries, playbook routing, untrus
 hygiene. Live Claude Code trace testing remains environment-dependent.
 
 
+## 1.5.0 project-vault focus
+
+The offline suite exercises `vault_ctl.py` in temporary directories only (fresh repo, idempotent ensure, user-edit
+detection and snapshot commit, deleted-vault reattach, non-git and unborn-HEAD standalone mode, no-git mode, wrong-branch
+refusal, `CLAUDE_VAULT_DISABLE`, hook JSON and exit codes on a broken vault), the `agent_guard.py` vault exemption and
+cap, and the `vault_guard.py` write/Bash confinement. Without git the controller check reports INCONCLUSIVE (exit 2).
+
+Behaviours that cannot be tested offline and need a live Claude Code session:
+1. First session in a git project creates `project-vault/`, the `obsidian` branch, and an exclude entry, and the user's
+   `git status` stays clean.
+2. A QUESTION prompt records nothing in the vault; a CHANGE/DIAGNOSE/AUDIT prompt runs `begin`, the task, then `finish`.
+3. Editing a note or adding an Inbox bullet in Obsidian triggers `Vault changes found; launching vault-keeper to organize.`
+   on the next prompt, files the bullet, and commits `user: edits in ...` before the Claude organize commit.
+4. Editing an existing note's Plan yields `PLAN-CHANGED`, status `planned`, and the new plan is used before work starts.
+5. A new prompt that interrupts unfinished work pauses the old item; `continue: <ID>` resumes it.
+6. A task fixing two issues appears under both parents in the Overview tracker.
+7. `done` only appears after a testing PASS; FAIL/INCONCLUSIVE leaves `blocked` or `in-progress` with a Log line.
+8. A real `vault-keeper` Write outside `project-vault/` or a Bash command other than `vault_ctl.py` is blocked.
+9. `CLAUDE_VAULT_DISABLE=1`, a missing git, and a corrupted vault each produce one user-visible line and no vault calls.
+10. The vault-keeper status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).
+
 ## 1.4.2 policy focus
 
 The suite verifies that all agent and watchdog model IDs are restricted to `claude-sonnet-5-5` and

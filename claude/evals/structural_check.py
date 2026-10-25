@@ -24,6 +24,8 @@ RULES = ROOT / "rules"
 PLAYBOOKS = ROOT / "playbooks"
 HOOK = ROOT / "hooks" / "agent_guard.py"
 STOP_HOOK = ROOT / "hooks" / "stop_guard.py"
+VAULT_CTL = ROOT / "hooks" / "vault_ctl.py"
+VAULT_GUARD = ROOT / "hooks" / "vault_guard.py"
 errors: list[str] = []
 
 EXPECTED_AGENTS = {
@@ -39,6 +41,7 @@ EXPECTED_AGENTS = {
     "implementation-worker": "claude-sonnet-5-5",
     "test-runner": "claude-haiku-5-5",
     "audit-worker": "claude-haiku-5-5",
+    "vault-keeper": "claude-haiku-5-5",
 }
 EXPECTED_SKILLS = {
     "cost-control",
@@ -52,6 +55,7 @@ EXPECTED_SKILLS = {
     "skill-authoring",
     "verification-protocol",
     "audit-protocol",
+    "vault-protocol",
 }
 EXPECTED_PLAYBOOKS = {"feature-development.md", "bug-fix.md", "refactor-review.md", "audit-review.md", "README.md"}
 PATH_SCOPED_RULES = {"140-testing.md", "170-ui-ux.md", "180-api.md", "190-data.md", "230-generated-code.md"}
@@ -81,7 +85,8 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", HOOK, STOP_HOOK]
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "rules" / "28-project-vault.md", HOOK, STOP_HOOK, VAULT_CTL, VAULT_GUARD]
 for path in required:
     if not path.exists():
         fail(f"missing: {path.relative_to(PROJECT)}")
@@ -94,6 +99,11 @@ if STOP_HOOK.exists() and not STOP_HOOK.is_file():
     fail(".claude/hooks/stop_guard.py must be a file")
 if STOP_HOOK.exists() and not (STOP_HOOK.stat().st_mode & 0o111):
     fail(".claude/hooks/stop_guard.py must be executable")
+for vault_hook in (VAULT_CTL, VAULT_GUARD):
+    if vault_hook.exists() and not vault_hook.is_file():
+        fail(f".claude/hooks/{vault_hook.name} must be a file")
+    if vault_hook.exists() and not (vault_hook.stat().st_mode & 0o111):
+        fail(f".claude/hooks/{vault_hook.name} must be executable")
 
 
 def hook_ref(hook: dict) -> str:
@@ -106,8 +116,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.4.2":
-    fail(f"expected package version 1.4.2, got {version!r}")
+if version != "1.5.0":
+    fail(f"expected package version 1.5.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -139,7 +149,7 @@ if not expected_denies.issubset(actual_denies):
     fail("built-in generic agents are not fully denied")
 
 hooks = settings.get("hooks", {})
-for group_name in ("PreToolUse", "SubagentStop", "Stop", "SessionEnd"):
+for group_name in ("PreToolUse", "SubagentStop", "Stop", "SessionEnd", "SessionStart", "UserPromptSubmit"):
     if group_name not in hooks:
         fail(f"missing {group_name} hook group")
 
@@ -152,7 +162,7 @@ for group_name, entries in hooks.items():
         if not isinstance(entry, dict):
             fail(f"{group_name}: hook entry must be a mapping")
             continue
-        if group_name not in ("Stop", "SessionEnd") and not entry.get("matcher"):
+        if group_name not in ("Stop", "SessionEnd", "UserPromptSubmit") and not entry.get("matcher"):
             fail(f"{group_name}: matcher is required")
         for hook in entry.get("hooks", []):
             if not isinstance(hook, dict) or hook.get("type") not in {"prompt", "command"}:
@@ -194,6 +204,26 @@ else:
         fail("PreToolUse Bash must retain exactly one semantic prompt watchdog")
     elif bash_prompts[0].get("continueOnBlock") is not True:
         fail("PreToolUse Bash semantic watchdog must use continueOnBlock=true")
+
+def command_hooks(group_name: str) -> list[dict]:
+    return [h for e in hooks.get(group_name, []) if isinstance(e, dict) for h in e.get("hooks", [])
+            if isinstance(h, dict) and h.get("type") == "command"]
+
+if not any("vault_ctl.py" in hook_ref(h) and "session-start" in hook_ref(h) for h in command_hooks("SessionStart")):
+    fail("SessionStart must invoke vault_ctl.py session-start")
+if not any("vault_ctl.py" in hook_ref(h) and "prompt-check" in hook_ref(h) for h in command_hooks("UserPromptSubmit")):
+    fail("UserPromptSubmit must invoke vault_ctl.py prompt-check")
+vault_entry = next((e for e in hooks.get("PreToolUse", [])
+                    if any("vault_guard.py" in hook_ref(h) for h in e.get("hooks", []) if isinstance(h, dict))), None)
+if not vault_entry:
+    fail("PreToolUse must include the vault_guard.py command hook")
+else:
+    if set(str(vault_entry.get("matcher", "")).split("|")) != {"Write", "Edit", "Bash"}:
+        fail("vault_guard.py PreToolUse matcher must be Write|Edit|Bash")
+    if any(h.get("onFailure") == "block" for h in vault_entry.get("hooks", []) if "vault_guard.py" in hook_ref(h)):
+        fail("vault_guard.py must not set onFailure=block (it must not wedge non-vault agents)")
+if "vault-keeper" in str(next((e.get("matcher") for e in hooks.get("SubagentStop", []) if isinstance(e, dict)), "")):
+    fail("SubagentStop matcher must not include vault-keeper")
 
 session_end = hooks.get("SessionEnd", [])
 if not any(any(h.get("type") == "command" and "agent_guard.py" in hook_ref(h) for h in e.get("hooks", [])) for e in session_end):
@@ -264,9 +294,9 @@ def disallowed(name: str) -> set[str]:
     return set(list_field(agent_defs.get(name, {}).get("disallowedTools")))
 
 orch = agent_defs.get("orchestrator", {})
-if orch.get("tools") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader)":
-    fail("orchestrator must directly allow only stage leads plus micro-reader")
-if declared_tools("orchestrator") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader)":
+if orch.get("tools") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)":
+    fail("orchestrator must directly allow only stage leads, micro-reader, and vault-keeper")
+if declared_tools("orchestrator") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)":
     fail("orchestrator must expose only approved Agent dispatch")
 if any(tool in declared_tools("orchestrator") for tool in ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebSearch", "WebFetch", "ToolSearch"]):
     fail("orchestrator must not have repository, shell, web, MCP, or tool-discovery tools")
@@ -285,7 +315,7 @@ if micro.get("tools") != "Read, Grep, Glob":
 if "Agent" not in disallowed("micro-reader"):
     fail("micro-reader must explicitly disallow Agent")
 
-for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker"]:
+for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker", "vault-keeper"]:
     if "Agent" not in disallowed(name):
         fail(f"{name} must be a leaf and disallow Agent")
 
@@ -299,6 +329,12 @@ expected_tools = {
 for name, expected in expected_tools.items():
     if declared_tools(name) != expected:
         fail(f"{name}: capability set drifted; expected {expected!r}")
+
+vault_keeper = agent_defs.get("vault-keeper", {})
+if vault_keeper.get("tools") != "Read, Write, Edit, Glob, Grep, Bash":
+    fail("vault-keeper tools must be exactly 'Read, Write, Edit, Glob, Grep, Bash'")
+if not {"Agent", "WebSearch", "WebFetch"}.issubset(disallowed("vault-keeper")):
+    fail("vault-keeper must disallow Agent, WebSearch, and WebFetch")
 
 for name in ["testing-lead", "test-runner"]:
     if "Edit" not in disallowed(name) or "Write" not in disallowed(name):
@@ -337,7 +373,7 @@ for d in sorted(SKILLS.iterdir()):
 for missing in EXPECTED_SKILLS - skill_names:
     fail(f"missing required skill: {missing}")
 
-for skill_name in ["handoff-protocol", "implementation-protocol", "planning-protocol", "research-protocol", "verification-protocol", "audit-protocol"]:
+for skill_name in ["handoff-protocol", "implementation-protocol", "planning-protocol", "research-protocol", "verification-protocol", "audit-protocol", "vault-protocol"]:
     data, _ = load_frontmatter(SKILLS / skill_name / "SKILL.md")
     if data.get("user-invocable") is not False:
         fail(f"internal protocol skill {skill_name}: user-invocable must be false")
@@ -359,6 +395,7 @@ expected_preloads = {
     "test-runner": {"verification-protocol"},
     "audit-lead": {"audit-protocol", "handoff-protocol"},
     "audit-worker": {"audit-protocol"},
+    "vault-keeper": {"vault-protocol"},
 }
 for name, expected in expected_preloads.items():
     actual = set(agent_defs.get(name, {}).get("skills", []) or [])
@@ -436,6 +473,14 @@ for name in ["research-lead", "planning-lead", "implementation-lead", "testing-l
         if phrase not in text:
             fail(f"{name}: missing propagation/playbook phrase: {phrase}")
 
+vault_rule = (RULES / "28-project-vault.md").read_text(encoding="utf-8") if (RULES / "28-project-vault.md").exists() else ""
+for label, text in (("rules/28-project-vault.md", vault_rule), ("orchestrator", orch_text)):
+    for phrase in ["VAULT OP", "vault-keeper"]:
+        if phrase not in text:
+            fail(f"{label} missing vault phrase: {phrase}")
+if "vault-keeper" not in task_rule_text or "VAULT OP" not in task_rule_text:
+    fail("task budget rule must document the vault-keeper exemption")
+
 agent_prompt = next((h for h in agent_entry.get("hooks", []) if h.get("type") == "prompt"), {}).get("prompt", "") if agent_entry else ""
 for phrase in ["TRIVIAL", "SMALL", "MODERATE", "COMPLEX", "parallel calls", "purpose"]:
     if phrase.lower() not in agent_prompt.lower():
@@ -468,10 +513,13 @@ for stale in [
     if stale in all_docs:
         fail(f"stale documentation phrase remains: {stale}")
 
-if "1.4.2" not in (ROOT / "MANIFEST.txt").read_text(encoding="utf-8"):
-    fail("MANIFEST.txt does not document 1.4.2")
-if "UPGRADE-1.4.2.md" not in (ROOT / "MANIFEST.txt").read_text(encoding="utf-8"):
-    fail("MANIFEST.txt does not reference UPGRADE-1.4.2.md")
+manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
+if "1.5.0" not in manifest_text:
+    fail("MANIFEST.txt does not document 1.5.0")
+if "UPGRADE-1.5.0.md" not in manifest_text:
+    fail("MANIFEST.txt does not reference UPGRADE-1.5.0.md")
+if "vault" not in manifest_text.lower():
+    fail("MANIFEST.txt does not describe the project vault")
 
 # No bundled plugins and no Python caches in release tree.
 if list(ROOT.rglob("plugin.json")):
@@ -494,5 +542,6 @@ print(f"Required skills present: {len(EXPECTED_SKILLS)}; host extras permitted")
 print(f"Rules: {len(list(RULES.glob('*.md')))} total; required path-scoped rules validated")
 print(f"Required playbooks present: {len(EXPECTED_PLAYBOOKS)-1}; host extras permitted")
 print("Watchdogs: deterministic Agent guard + deterministic Stop guard + 3 semantic prompt hooks + SessionEnd cleanup")
+print("Vault: SessionStart/UserPromptSubmit vault_ctl hooks + vault_guard PreToolUse + vault-keeper leaf")
 print("MCP: inline-scoped Context7 + headless/isolated @playwright/mcp@1; host .mcp.json permitted")
 print("Runtime: hard Agent graph/budget guard is tested separately by runtime_contracts.py")
