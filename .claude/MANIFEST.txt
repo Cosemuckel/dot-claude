@@ -9,6 +9,7 @@ Skills: skills/*/SKILL.md
 Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/MODEL-AND-CONTEXT.md
 Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite)
 Settings: settings.json
+Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic); launched with `py -3`
 MCP: inline-scoped Context7 + major-pinned Playwright; optional Serena documented only
 Plugins: none
 
@@ -50,7 +51,7 @@ Substantive rules:
 - Testing and Git hygiene
 - Environment preferences
 - Naming/refactoring/generated-code guidance
-- Path-scoped UI/UX, API, and database rules
+- Path-scoped UI/UX, API, database, testing, and generated-code rules
 
 Playbooks:
 .claude/playbooks/ — thin workflow contracts for recurring feature, bug-fix, refactor, and audit work.
