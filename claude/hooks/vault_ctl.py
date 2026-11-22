@@ -14,8 +14,8 @@ Isolation guarantees:
 - Hook entry points (`session-start`, `prompt-check`) always exit 0 and report failures inside
   the context line they emit.
 
-Subcommands: ensure, status, diff, commit, log, open, next-id, new, tracker, queue, log-event, session-start,
-prompt-check.
+Subcommands: ensure, status, diff, commit, log, open, next-id, new, tracker, queue, log-event, suggest,
+session-start, prompt-check.
 
 Schema 2 (this file's notes layer): optional note fields `depends_on`, `priority`, `milestone`, `write_scope`;
 status `queued`; an append-only `events/events.jsonl`; a derived (never stored) ready/waiting queue; a
@@ -64,6 +64,10 @@ QUEUE_START = "<!-- queue:start -->"
 QUEUE_END = "<!-- queue:end -->"
 PRIORITIES = ("low", "normal", "high", "urgent")  # ascending urgency; a missing priority means normal
 EVENT_ACTORS = ("user", "claude", "orchestrator", "agent", "scheduler", "migration")
+SUGGEST_TASKS = ("classify", "summarize", "title")
+SUGGEST_NOTE_ID = re.compile(r"[IT]-\d{4,6}(?:-[a-z0-9][a-z0-9-]{0,80})?")
+SUGGEST_NOTE_BYTES = 65_536
+SUGGEST_QUIET_CODES = {"disabled", "no_key", "no_note", "no_vault", "bad_id", "bad_task"}  # no network happened
 QUEUE_ITEM_CAP = 40
 QUEUE_PROBLEM_CAP = 20
 DIAGRAM_NODE_CAP = 60
@@ -1035,6 +1039,93 @@ def log_event(project: Path, entity: str, event_type: str, actor: str, previous:
     return {"event": written[0]["id"], "commit": commit_ref}
 
 
+# --------------------------------------------------------------------------------------
+# suggest: advisory cloud triage of one note (read-only apart from one event)
+# --------------------------------------------------------------------------------------
+
+def _is_link(path: Path) -> bool:
+    return os.path.islink(path) or bool(getattr(os.path, "isjunction", lambda _p: False)(path))
+
+
+def _find_note_file(vault: Path, token: str) -> Path | None:
+    """The one issues/ or tasks/ markdown file named `token` (an id or a full stem); never follows links."""
+    if _is_link(vault):
+        return None
+    root = Path(os.path.realpath(vault))
+    for folder in ("issues", "tasks"):
+        directory = vault / folder
+        if not directory.is_dir() or _is_link(directory):
+            continue
+        for entry in sorted(directory.glob("*.md")):
+            if entry.stem != token and not entry.stem.startswith(token + "-"):
+                continue
+            if _is_link(entry) or not entry.is_file():
+                continue
+            try:
+                Path(os.path.realpath(entry)).relative_to(root)
+            except ValueError:
+                continue
+            return entry
+    return None
+
+
+def _suggest_event(project: Path, note_id: str, results: dict[str, dict[str, Any]], latency_ms: int) -> None:
+    """One `cloud.suggest` event: id, tasks, providers, ok flags, codes, cached, latency; never content or keys."""
+    parts = [f"{task}:{'ok' if r['ok'] else 'fail'}:{r['provider'] or '-'}:{r['code']}:{'c' if r['cached'] else 'n'}"
+             for task, r in results.items()]
+    summary = f"suggest {' '.join(parts)} {latency_ms}ms"
+    _write_under_lock(project, f"claude(event): {note_id} cloud.suggest",
+                      lambda vault: _append_event(vault, note_id, "cloud.suggest", "claude", "", "", summary))
+
+
+def suggest(project: Path, token: str, task: str) -> dict[str, Any]:
+    """Advisory classify/summarize/title of one note via cloud_infer. Never raises; failures are `ok: false` data.
+
+    Reads only the named note under issues/ or tasks/. The one write is a `cloud.suggest` event, skipped when no
+    network call could have happened (cloud off, no key, no note, no vault) so an unconfigured kit leaves the vault
+    untouched. The output is untrusted model text; callers must treat it as advisory data.
+    """
+    def failure(code: str) -> dict[str, Any]:
+        return {"id": token, "ok": False, "code": code, "results": {}}
+
+    if not SUGGEST_NOTE_ID.fullmatch(token or ""):
+        return failure("bad_id")
+    if task != "all" and task not in SUGGEST_TASKS:
+        return failure("bad_task")
+    try:
+        project = Path(project).resolve()
+        if vault_mode(project) == "missing":
+            return failure("no_vault")
+        note = _find_note_file(vault_path(project), token)
+        if note is None:
+            return failure("no_note")
+        with open(note, "rb") as handle:
+            text = handle.read(SUGGEST_NOTE_BYTES).decode("utf-8", errors="replace")
+        try:
+            hooks_dir = str(Path(__file__).resolve().parent)
+            if hooks_dir not in sys.path:
+                sys.path.insert(0, hooks_dir)
+            import cloud_infer
+        except ImportError:
+            return failure("net_error")
+        results: dict[str, dict[str, Any]] = {}
+        latency = 0
+        for name in (SUGGEST_TASKS if task == "all" else (task,)):
+            outcome = cloud_infer.infer(name, text)
+            latency += int(outcome.get("latency_ms") or 0)
+            results[name] = {"ok": bool(outcome.get("ok")), "provider": outcome.get("provider"),
+                             "code": str(outcome.get("code") or "net_error"), "cached": bool(outcome.get("cached")),
+                             "result": outcome.get("result") if outcome.get("ok") else None}
+        if any(r["code"] not in SUGGEST_QUIET_CODES for r in results.values()):
+            try:
+                _suggest_event(project, _id_token(note.stem), results, latency)
+            except (VaultError, GitMissing, OSError):
+                pass  # the advisory output is still valid without its audit event
+        return {"id": token, "ok": any(r["ok"] for r in results.values()), "results": results}
+    except Exception:
+        return failure("net_error")
+
+
 def _scope_segments(scope: str) -> list[str]:
     return [] if scope == "." else scope.casefold().split("/")
 
@@ -1371,6 +1462,9 @@ def _build_parser() -> argparse.ArgumentParser:
     event_p.add_argument("--from", dest="from_status", default="", help="previous status")
     event_p.add_argument("--to", dest="to_status", default="", help="new status")
     event_p.add_argument("-m", "--summary", required=True)
+    suggest_p = add("suggest")
+    suggest_p.add_argument("note_id", help="note id such as T-0007 (optionally with its slug)")
+    suggest_p.add_argument("--task", default="all", help="classify, summarize, title, or all (default)")
     add("session-start")
     add("prompt-check")
     return parser
@@ -1386,6 +1480,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in {"session-start", "prompt-check"}:
         return _run_hook(args.command, args.project)
     project = resolve_project(args.project)
+    if args.command == "suggest":
+        print(json.dumps(suggest(project, args.note_id, args.task)))
+        return 0
     try:
         if args.command == "ensure":
             result = ensure(project)

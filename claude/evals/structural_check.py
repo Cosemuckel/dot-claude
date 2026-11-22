@@ -88,7 +88,8 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "hooks" / "cloud_infer.py", ROOT / "evals" / "cloud_mock_check.py",
             ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
             ROOT / "evals" / "migrations" / "baseline-1.4.2.json", ROOT / "evals" / "migrations" / "baseline-1.5.0.json",
             ROOT / "rules" / "28-project-vault.md", HOOK, STOP_HOOK, VAULT_CTL, VAULT_GUARD]
@@ -123,8 +124,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.6.0":
-    fail(f"expected package version 1.6.0, got {version!r}")
+if version != "1.7.0":
+    fail(f"expected package version 1.7.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -528,10 +529,12 @@ for stale in [
         fail(f"stale documentation phrase remains: {stale}")
 
 manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
-if "1.6.0" not in manifest_text:
-    fail("MANIFEST.txt does not document 1.6.0")
-if "UPGRADE-1.6.0.md" not in manifest_text:
-    fail("MANIFEST.txt does not reference UPGRADE-1.6.0.md")
+if "1.7.0" not in manifest_text:
+    fail("MANIFEST.txt does not document 1.7.0")
+if "UPGRADE-1.7.0.md" not in manifest_text:
+    fail("MANIFEST.txt does not reference UPGRADE-1.7.0.md")
+if "cloud_infer" not in manifest_text:
+    fail("MANIFEST.txt does not describe cloud_infer")
 if "vault" not in manifest_text.lower():
     fail("MANIFEST.txt does not describe the project vault")
 

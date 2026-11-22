@@ -8,6 +8,7 @@ Acts only when `agent_type == "vault-keeper"`; every other agent passes through 
   Grep/Glob without an explicit `path` are denied because they would default to the whole project.
 - Bash: the only allowed command is `py -3 <script> <subcommand> [plain args]` where `-m "<message>"` (double-quoted,
   allowlisted characters only, max 200) may appear anywhere among the args and `<script>` resolves to exactly `<project>/.claude/hooks/vault_ctl.py`.
+  `suggest` accepts only `<note-id> [--task classify|summarize|title|all]`.
   Shell metacharacters, newlines, and `--project` or any abbreviation (`--p`, `--pr`, `--pro*`) are rejected.
 - Any other tool is denied (fail closed): the keeper's tool set is fixed.
 
@@ -28,7 +29,7 @@ VAULT_DIRNAME = "project-vault"
 CONTROLLER_RELATIVE = (".claude", "hooks", "vault_ctl.py")
 WRITE_TOOLS = {"Write", "Edit"}
 READ_TOOLS = {"Read", "Grep", "Glob"}
-SUBCOMMANDS = {"status", "diff", "commit", "next-id", "new", "tracker", "open", "log", "queue", "log-event"}
+SUBCOMMANDS = {"status", "diff", "commit", "next-id", "new", "tracker", "open", "log", "queue", "log-event", "suggest"}
 
 _TOKEN = r"[\w./\\:,-]+"  # the comma only joins list values such as --write-scope a,b
 _PLAIN_COMMAND = re.compile(rf"py -3 (?P<script>{_TOKEN})(?P<args>(?: {_TOKEN})*)")
@@ -37,6 +38,7 @@ _PLAIN_COMMAND = re.compile(rf"py -3 (?P<script>{_TOKEN})(?P<args>(?: {_TOKEN})*
 # remains must then satisfy _PLAIN_COMMAND. Shell metacharacters (; & | < > % ^ " $ ` \) are never allowed.
 _MESSAGE_ARG = re.compile(r" -m \"[A-Za-z0-9 .,:()/#+=@_'-]{1,200}\"(?= |$)")
 _WILDCARDS = "*?[{"
+_SUGGEST_ARGS = re.compile(r"[IT]-\d{4,6}(?:-[a-z0-9][a-z0-9-]{0,80})?(?: --task (?:classify|summarize|title|all))?")
 
 
 def _project_dir(payload: dict[str, Any]) -> Path:
@@ -125,6 +127,8 @@ def _check_bash(payload: dict[str, Any], project: Path) -> str | None:
         return "vault-keeper must not pass --project or an abbreviation of it."
     if not args or args[0] not in SUBCOMMANDS:
         return "vault-keeper may only run: " + ", ".join(sorted(SUBCOMMANDS)) + "."
+    if args[0] == "suggest" and (message or not _SUGGEST_ARGS.fullmatch(" ".join(args[1:]))):
+        return "vault-keeper `suggest` takes only `<note-id> [--task classify|summarize|title|all]`."
     script = Path(match.group("script"))
     if not script.is_absolute():
         script = _base_dir(payload, project) / script

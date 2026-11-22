@@ -127,6 +127,10 @@ state lifecycle, MCP routing, audit/testing boundaries, playbook routing, untrus
 hygiene. Live Claude Code trace testing remains environment-dependent.
 
 
+## 1.7.0 cloud triage
+
+`cloud_mock_check.py` exercises `hooks/cloud_infer.py` against a loopback mock server with fake keys (no network; live behaviour is the user-run `cloud_infer.py smoke`).
+
 ## 1.6.0 upgrader and context size
 
 `kit_upgrade_check.py` tests `tools/kit_upgrade.py` offline in temporary directories. `structural_check.py` asserts that

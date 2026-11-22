@@ -8,7 +8,9 @@ Claude Code integration test; live trace verification remains environment-depend
 from __future__ import annotations
 
 import contextlib
+import http.server
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 try:
@@ -453,7 +456,7 @@ def check_vault_hook() -> None:
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", "-c", "user.name=contract-test", "-c", "user.email=test@example.invalid", "-C", str(cwd), *args],
-        capture_output=True, text=True, encoding="utf-8", timeout=60,
+        capture_output=True, text=True, encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL,
     )
 
 
@@ -701,7 +704,8 @@ def _make_dir_link(link: Path, target: Path) -> bool:
     except (OSError, NotImplementedError):
         pass
     if os.name == "nt":
-        proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+        proc = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
         return proc.returncode == 0
     return False
 
@@ -772,7 +776,7 @@ def check_vault_guard_scope() -> None:
                 if verdict(tool, tool_input):
                     errors.append(f"vault guard allowed {tool} through a link escaping the vault")
             if os.name == "nt":
-                subprocess.run(["cmd", "/c", "rmdir", str(link)], capture_output=True)
+                subprocess.run(["cmd", "/c", "rmdir", str(link)], capture_output=True, stdin=subprocess.DEVNULL)
             else:
                 link.unlink()
 
@@ -802,11 +806,12 @@ def check_vault_guard_scope() -> None:
     with temp_workspace() as project:
         for argv in (["--pro", str(project), "status"], ["--proj", str(project), "status"]):
             proc = subprocess.run([sys.executable, str(ROOT / "hooks" / "vault_ctl.py"), *argv],
-                                  capture_output=True, text=True, timeout=30)
+                                  capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
             if proc.returncode == 0:
                 errors.append(f"vault_ctl accepted abbreviated flag {argv[0]!r}")
         proc = subprocess.run([sys.executable, str(ROOT / "hooks" / "vault_ctl.py"), "--project", str(project),
-                               "commit", "--act", "user"], capture_output=True, text=True, timeout=30)
+                               "commit", "--act", "user"], capture_output=True, text=True, timeout=30,
+                              stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             errors.append("vault_ctl accepted an abbreviated subcommand flag (--act)")
 
@@ -940,7 +945,7 @@ def check_vault_new_and_lock() -> None:
                     errors.append("a contender removed a live lock")
             if lock_path.exists():
                 errors.append("lock file left behind after release")
-            dead = subprocess.Popen([sys.executable, "-c", "pass"])
+            dead = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL)
             dead.wait()
             lock_path.write_text(json.dumps({"pid": dead.pid, "token": "x", "lease_until": time.time() + 600}))
             with ctl._VaultLock(lock_path, timeout=3):
@@ -966,7 +971,7 @@ def check_vault_new_and_lock() -> None:
                 kind = "task" if index % 2 else "issue"
                 procs.append(subprocess.Popen(
                     [sys.executable, str(script), "--project", str(project), "new", "--kind", kind, "-m", f"Concurrent {index}"],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env))
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env))
             ids = []
             for proc in procs:
                 out, err = proc.communicate(timeout=180)
@@ -1272,6 +1277,272 @@ def check_vault_v2() -> None:
             os.environ["CLAUDE_VAULT_DISABLE"] = saved
 
 
+SUGGEST_FAKE_KEY = "FAKEKEY_xyz_0123456789"
+SUGGEST_NOTE_PHRASE = "NOTEBODY_UNIQUE_PHRASE_8841"
+SUGGEST_KEY_VARS = ("claude_code_gemini", "CLAUDE_CODE_GEMINI", "claude_code_groq", "CLAUDE_CODE_GROQ")
+_SUGGEST_MODEL_JSON = json.dumps({"type": "task", "priority": "high", "tags": ["login"], "summary": "MockSummary",
+                                  "title": "MockTitle"})
+
+
+class _MockProvider:
+    """Loopback stand-in for one cloud provider: counts requests, records the key headers, answers every task."""
+
+    def __init__(self, shape: str) -> None:
+        self.hits = 0
+        self.auth_headers: list[str] = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                outer.hits += 1
+                outer.auth_headers.append(self.headers.get("x-goog-api-key") or self.headers.get("Authorization") or "")
+                if shape == "gemini":
+                    body = {"candidates": [{"content": {"parts": [{"text": _SUGGEST_MODEL_JSON}]}}]}
+                else:
+                    body = {"choices": [{"message": {"content": _SUGGEST_MODEL_JSON}}]}
+                raw = json.dumps(body).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *_args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _suggest_env(test_dir: Path, gemini: _MockProvider, groq: _MockProvider, keys: dict[str, str]) -> dict[str, str]:
+    env = dict(os.environ)
+    for name in SUGGEST_KEY_VARS + ("CLAUDE_VAULT_DISABLE", "CLAUDE_PROJECT_DIR", "CLAUDE_CLOUD_DISABLE"):
+        env.pop(name, None)
+    env.update({"CLAUDE_CLOUD_TEST": "1", "CLAUDE_CLOUD_TEST_DIR": str(test_dir),
+                "CLAUDE_CLOUD_TEST_GEMINI_URL": gemini.url, "CLAUDE_CLOUD_TEST_GROQ_URL": groq.url,
+                "PYTHONDONTWRITEBYTECODE": "1"})
+    env.update(keys)
+    return env
+
+
+def _run_suggest(project: Path, env: dict[str, str], *args: str, command: str = "suggest") -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-B", str(ROOT / "hooks" / "vault_ctl.py"), "--project", str(project),
+                           command, *args], capture_output=True, text=True, encoding="utf-8", timeout=60, env=env,
+                          stdin=subprocess.DEVNULL)
+
+
+def _suggest_json(proc: subprocess.CompletedProcess, label: str) -> dict:
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if proc.returncode != 0:
+        errors.append(f"{label}: suggest must exit 0, got {proc.returncode} ({proc.stderr.strip()[:120]})")
+    if len(lines) != 1:
+        errors.append(f"{label}: suggest must print exactly one JSON line, got {len(lines)}")
+        return {}
+    try:
+        return json.loads(lines[0])
+    except ValueError:
+        errors.append(f"{label}: suggest output is not JSON")
+        return {}
+
+
+def _suggest_events(project: Path) -> list[dict]:
+    path = project / "project-vault" / "events" / "events.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _files_under(root: Path) -> list[Path]:
+    return [path for path in root.rglob("*") if path.is_file()] if root.exists() else []
+
+
+def check_vault_suggest() -> None:
+    hook = load_hook("vault_guard")
+    ctl_module = load_hook("vault_ctl")
+    with temp_workspace() as project:
+        (project / "project-vault").mkdir()
+
+        def verdict(command: str) -> bool:
+            return hook.evaluate_vault_call(vault_hook_payload("Bash", {"command": command}, project), project)[0]
+
+        base = "py -3 .claude/hooks/vault_ctl.py"
+        for tail in ("T-0001", "T-0001 --task title", "T-0001 --task all", "I-0012 --task classify",
+                     "T-0001-fix-login --task summarize"):
+            if not verdict(f"{base} suggest {tail}"):
+                errors.append(f"vault guard blocked `suggest {tail}`")
+        for tail in ("", "T-1", "T-0001 --task bogus", "T-0001 --task title extra", "T-0001 extra",
+                     "T-0001 --task=title", "--task title T-0001", "T-0001 --task title --task all",
+                     "T-0001 --task title; rm -rf x", "T-0001 && echo x", "T-0001 | cat", "T-0001 $(whoami)",
+                     "T-0001 `whoami`", "T-0001 > out", "../T-0001", "..\\T-0001", "T-0001 --project x",
+                     "T-0001 --pro x", "T-0001 -m \"x\"", "T-0001 --task title -m \"x\"", "T-0001/../../x",
+                     ".claude/x"):
+            if verdict(f"{base} suggest {tail}"):
+                errors.append(f"vault guard allowed `suggest {tail}`")
+        if verdict("py -3 other.py suggest T-0001"):
+            errors.append("vault guard allowed suggest through another script")
+        if not verdict(f"{base} status"):
+            errors.append("vault guard no longer allows `status`")
+
+    gemini, groq = _MockProvider("gemini"), _MockProvider("groq")
+    try:
+        def setup(with_note: bool = True) -> tuple[Path, Path]:
+            project = Path(tempfile.mkdtemp(prefix="vault-suggest-")).resolve()
+            test_dir = Path(tempfile.mkdtemp(prefix="vault-suggest-cloud-")).resolve()
+            (project / "project-vault").mkdir()
+            if with_note:
+                body = _note("T-0001", "Fix login", "new").replace("## Problem\n", f"## Problem\n{SUGGEST_NOTE_PHRASE}\n")
+                _write_note(project / "project-vault" / "tasks" / "T-0001-fix-login.md", body)
+            return project, test_dir
+
+        def leak_scan(label: str, project: Path, test_dir: Path, proc: subprocess.CompletedProcess) -> None:
+            texts = {"stdout": proc.stdout, "stderr": proc.stderr}
+            events_dir = project / "project-vault" / "events"
+            for path in _files_under(events_dir) + _files_under(test_dir / ".cloud"):
+                texts[path.name] = path.read_text(encoding="utf-8", errors="replace")
+            for where, text in texts.items():
+                if SUGGEST_FAKE_KEY in text:
+                    errors.append(f"{label}: API key leaked into {where}")
+            for path in _files_under(events_dir):
+                text = path.read_text(encoding="utf-8")
+                if any(word in text for word in (SUGGEST_NOTE_PHRASE, "MockSummary", "MockTitle")):
+                    errors.append(f"{label}: event contains note content or suggestion text")
+
+        # Gemini key only: every task is answered by gemini; one event is logged.
+        project, test_dir = setup()
+        try:
+            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY})
+            note_file = project / "project-vault" / "tasks" / "T-0001-fix-login.md"
+            note_before = note_file.read_bytes()
+            proc = _run_suggest(project, env, "T-0001")
+            data = _suggest_json(proc, "suggest all")
+            results = data.get("results", {})
+            if data.get("id") != "T-0001" or data.get("ok") is not True or sorted(results) != ["classify", "summarize", "title"]:
+                errors.append(f"suggest all returned an unexpected shape: {proc.stdout[:200]!r}")
+            for task, entry in results.items():
+                if not (entry.get("ok") is True and entry.get("provider") == "gemini" and entry.get("code") == "ok"
+                        and entry.get("cached") is False and isinstance(entry.get("result"), dict)
+                        and set(entry) == {"ok", "provider", "code", "cached", "result"}):
+                    errors.append(f"suggest result for {task} is wrong: {entry}")
+            if results.get("title", {}).get("result") != {"title": "MockTitle"}:
+                errors.append("suggest title result did not carry the mock title")
+            if gemini.hits != 3 or groq.hits != 0:
+                errors.append(f"expected 3 gemini and 0 groq requests, saw {gemini.hits}/{groq.hits}")
+            if any(SUGGEST_FAKE_KEY not in header for header in gemini.auth_headers):
+                errors.append("the provider key was not sent in the request header")
+            events = _suggest_events(project)
+            if len(events) != 1 or events[0].get("type") != "cloud.suggest" or events[0].get("entity") != "T-0001":
+                errors.append(f"suggest must append exactly one cloud.suggest event, got {events}")
+            elif "gemini" not in events[0].get("summary", "") or "classify:ok" not in events[0]["summary"]:
+                errors.append(f"cloud.suggest summary lacks providers/ok flags: {events[0].get('summary')!r}")
+            leak_scan("suggest all", project, test_dir, proc)
+            if note_file.read_bytes() != note_before:
+                errors.append("suggest modified the note")
+
+            hits_before = gemini.hits
+            rerun = _suggest_json(_run_suggest(project, env, "T-0001-fix-login", "--task", "title"), "suggest rerun")
+            if rerun.get("results", {}).get("title", {}).get("cached") is not True or gemini.hits != hits_before:
+                errors.append("a repeated suggest should be served from the cache without a request")
+            if len(_suggest_events(project)) != 2:
+                errors.append("each suggest that took the cloud path should log one event")
+
+            # Hooks must never reach the network.
+            hits_before = gemini.hits + groq.hits
+            for hook_name in ("session-start", "prompt-check"):
+                _run_suggest(project, env, command=hook_name)
+            if gemini.hits + groq.hits != hits_before:
+                errors.append("session-start/prompt-check made a cloud request")
+            body = "".join(inspect.getsource(getattr(ctl_module, name))
+                           for name in ("build_session_start", "build_prompt_check", "_run_hook"))
+            if "suggest" in body or "cloud_infer" in body:
+                errors.append("session-start/prompt-check code references suggest or cloud_infer")
+        finally:
+            _force_rmtree(project)
+            _force_rmtree(test_dir)
+
+        # Groq key only.
+        project, test_dir = setup()
+        try:
+            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GROQ": SUGGEST_FAKE_KEY})
+            groq_before = groq.hits
+            proc = _run_suggest(project, env, "T-0001", "--task", "classify")
+            entry = _suggest_json(proc, "suggest groq").get("results", {}).get("classify", {})
+            if entry.get("provider") != "groq" or entry.get("ok") is not True or groq.hits != groq_before + 1:
+                errors.append(f"groq-only suggest failed: {entry}")
+            leak_scan("suggest groq", project, test_dir, proc)
+        finally:
+            _force_rmtree(project)
+            _force_rmtree(test_dir)
+
+        # No key, and hard-disabled with keys present: ok:false, exit 0, zero requests, zero events (no network
+        # call happened, so there is nothing to audit and an unconfigured kit leaves the vault untouched).
+        both_keys = {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY, "CLAUDE_CODE_GROQ": SUGGEST_FAKE_KEY}
+        for label, keys, extra in (("no key", {}, {}), ("disabled", both_keys, {"CLAUDE_CLOUD_DISABLE": "1"})):
+            project, test_dir = setup()
+            hits_before = gemini.hits + groq.hits
+            try:
+                env = _suggest_env(test_dir, gemini, groq, keys)
+                env.update(extra)
+                proc = _run_suggest(project, env, "T-0001")
+                data = _suggest_json(proc, f"suggest {label}")
+                codes = {entry.get("code") for entry in data.get("results", {}).values()}
+                if data.get("ok") is not False or len(data.get("results", {})) != 3 or codes - {"no_key", "disabled"}:
+                    errors.append(f"suggest ({label}) should return ok:false entries, got {proc.stdout[:200]!r}")
+                if gemini.hits + groq.hits != hits_before:
+                    errors.append(f"suggest ({label}) made a request")
+                if _suggest_events(project):
+                    errors.append(f"suggest ({label}) made no network call and must log no event")
+                leak_scan(f"suggest {label}", project, test_dir, proc)
+            finally:
+                _force_rmtree(project)
+                _force_rmtree(test_dir)
+
+        # Missing note, bad task, bad id, linked folder: exit 0, ok:false, no network, no event.
+        project, test_dir = setup()
+        outside = Path(tempfile.mkdtemp(prefix="vault-suggest-out-")).resolve()
+        hits_before = gemini.hits + groq.hits
+        try:
+            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY})
+            for label, args, code in (("missing note", ("T-0099",), "no_note"),
+                                      ("bad task", ("T-0001", "--task", "bogus"), "bad_task"),
+                                      ("bad id", ("..T-0001",), "bad_id")):
+                data = _suggest_json(_run_suggest(project, env, *args), f"suggest {label}")
+                if data.get("ok") is not False or data.get("code") != code:
+                    errors.append(f"suggest ({label}) should report {code}, got {data}")
+            _write_note(outside / "T-0009-escape.md", _note("T-0009", "Escape", "new"))
+            if _make_dir_link(project / "project-vault" / "issues", outside):
+                data = _suggest_json(_run_suggest(project, env, "T-0009"), "suggest linked folder")
+                if data.get("ok") is not False or data.get("code") != "no_note":
+                    errors.append(f"a note behind a linked folder must not be read, got {data}")
+            if gemini.hits + groq.hits != hits_before or _suggest_events(project):
+                errors.append("failed suggest lookups must not call the network or log events")
+        finally:
+            _force_rmtree(project)
+            _force_rmtree(test_dir)
+            _force_rmtree(outside)
+
+        # Vault missing: exit 0, ok:false, nothing created.
+        project, test_dir = setup(with_note=False)
+        try:
+            _force_rmtree(project / "project-vault")
+            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY})
+            data = _suggest_json(_run_suggest(project, env, "T-0001"), "suggest missing vault")
+            if data.get("ok") is not False or (project / "project-vault").exists():
+                errors.append(f"suggest without a vault should report ok:false and create nothing, got {data}")
+        finally:
+            _force_rmtree(project)
+            _force_rmtree(test_dir)
+    finally:
+        gemini.close()
+        groq.close()
+
+
 def check_budget_contract() -> None:
     budgets = {"TRIVIAL": 4, "SMALL": 6, "MODERATE": 12, "COMPLEX": 24}
     rule = (RULES / "18-task-sizing-and-delegation.md").read_text(encoding="utf-8")
@@ -1300,8 +1571,8 @@ def check_mcp_and_docs() -> None:
 
 def check_docs() -> None:
     docs = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
-    if "1.6.0" not in docs:
-        errors.append("docs do not mention 1.6.0")
+    if "1.7.0" not in docs:
+        errors.append("docs do not mention 1.7.0")
     if "vault_ctl.py" not in docs or "CLAUDE_VAULT_DISABLE" not in docs:
         errors.append("docs do not describe the project vault controller and its disable switch")
     if "deterministic" not in docs.lower() or "agent_guard.py" not in docs:
@@ -1337,6 +1608,7 @@ def main() -> int:
         ("vault plain manifest", check_vault_plain_manifest),
         ("vault new and lock", check_vault_new_and_lock),
         ("vault v2", check_vault_v2),
+        ("vault suggest", check_vault_suggest),
     ]
     for label, fn in checks:
         before = len(errors)

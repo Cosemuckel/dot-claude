@@ -47,6 +47,24 @@ def always_loaded_chars(claude):
     return sum(len(p.read_text(encoding="utf-8")) for p in files)
 
 
+CLOUD_FILES = {"cloud.json": b'{"enabled": false}\n', ".cloud/.gitignore": b"*\n",
+               ".cloud/cache.json": b"{}", ".cloud/state.json": b'{"providers": {}}',
+               ".cloud/usage.jsonl": b'{"ok":true}\n'}
+
+
+def add_cloud_state(project):
+    """User-owned cloud_infer config and state; the upgrader must never touch them."""
+    for rel, data in CLOUD_FILES.items():
+        path = project / ".claude" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+def cloud_state_intact(project):
+    return all((project / ".claude" / rel).is_file() and (project / ".claude" / rel).read_bytes() == data
+               for rel, data in CLOUD_FILES.items())
+
+
 def read_only_map(root):
     return {p.relative_to(root).as_posix(): not os.access(p, os.W_OK) for p in Path(root).rglob("*") if p.is_file()}
 
@@ -126,7 +144,8 @@ def make_link(link, target, kind):
     if kind == "junction":
         if sys.platform != "win32":
             return False
-        done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True)
+        done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL)
         return done.returncode == 0
     try:
         os.symlink(target, link, target_is_directory=True)
@@ -310,12 +329,13 @@ def main():
         # 1.5.0 install from git history, plus a modified kit file
         try:
             names = subprocess.check_output(["git", "-C", str(REPO), "ls-tree", "-r", "--name-only", "dfca41b",
-                                             "claude/"], text=True, stderr=subprocess.DEVNULL).split()
+                                             "claude/"], text=True, stderr=subprocess.DEVNULL,
+                                            stdin=subprocess.DEVNULL).split()
             p = tmp / "p150"
             for name in names:
                 dest = p / ".claude" / name[len("claude/"):]
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(subprocess.check_output(["git", "-C", str(REPO), "show", f"dfca41b:{name}"]))
+                dest.write_bytes(subprocess.check_output(["git", "-C", str(REPO), "show", f"dfca41b:{name}"], stdin=subprocess.DEVNULL))
         except (OSError, subprocess.CalledProcessError):
             names = None
             print("SKIP: 1.5.0 fixture (git history for dfca41b not available)")
@@ -323,6 +343,7 @@ def main():
             twin = tmp / "p150-pristine"
             copy_tree(p, twin)
             retired_rel = "rules/160-environment.md"
+            add_cloud_state(twin)
             check("1.5.0: fixture ships a rule the package retired",
                   (p / ".claude" / retired_rel).is_file() and retired_rel not in kit_upgrade.read_source(SRC)[1])
             upgrade_fixture("1.5.0", p)
@@ -379,6 +400,23 @@ def main():
             snap = tree(twin)
             code, out, _ = run(twin, "--apply")
             check("1.5.0 pristine: second apply is a no-op", code == 0 and tree(twin) == snap and "No changes" in out)
+            check("1.5.0 pristine: cloud.json and .cloud/ survived the upgrade", cloud_state_intact(twin))
+
+        # user-owned cloud.json and .cloud/ survive a content-changing upgrade of an installed kit
+        nxt = tmp / "src-cloud"
+        copy_tree(SRC, nxt)
+        with open(nxt / "hooks" / "cloud_infer.py", "a", newline="") as handle:
+            handle.write("\n# next kit release\n")
+        p = tmp / "cloud"
+        p.mkdir()
+        run(p, "--apply")
+        add_cloud_state(p)
+        code, out, _ = run(p, "--apply", source=nxt)
+        check("cloud: apply replaces the kit hook and leaves cloud.json and .cloud/ byte-identical",
+              code == 0 and b"next kit release" in (p / ".claude" / "hooks" / "cloud_infer.py").read_bytes()
+              and cloud_state_intact(p) and "cloud.json" not in out and ".cloud" not in out, out[-300:])
+        size = always_loaded_chars(p / ".claude")
+        check("cloud: upgraded always-loaded context <= 12000", size <= 12000, str(size))
 
         # read-only destination files (Windows os.replace/unlink) are replaced, and rolled back exactly
         src2 = tmp / "src2"

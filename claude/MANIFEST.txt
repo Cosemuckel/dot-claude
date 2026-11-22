@@ -1,17 +1,18 @@
 Claude Orchestration Kit — package manifest
-Package version: 1.6.0
+Package version: 1.7.0
 
 Primary entrypoint: agents/orchestrator.md
 Universal contract: CLAUDE.md
 Topic rules: rules/*.md
 Agents: agents/*.md (orchestrator + stage leads + optional leaf workers)
 Skills: skills/*/SKILL.md
-Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
-Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/migrations/baseline-*.json (release hashes)
+Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/UPGRADE-1.7.0.md + docs/CLOUD.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
+Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/cloud_mock_check.py (cloud_infer mock-server suite) + evals/migrations/baseline-*.json (release hashes)
 Settings: settings.json
 Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic); launched with `py -3`
 Vault hooks (1.5.0): hooks/vault_ctl.py (deterministic vault controller; SessionStart + UserPromptSubmit entry points) + hooks/vault_guard.py (PreToolUse confinement for vault-keeper); launched with `py -3`
 Installer/upgrader (1.6.0): tools/kit_upgrade.py (`--check|--apply`; stdlib; backup outside the project, rollback, conflict patches, settings merge).
+Cloud triage (1.7.0): hooks/cloud_infer.py (advisory Gemini/Groq triage of one vault note; stdlib; keys from env only; Haiku stays authoritative; off without a key or with CLAUDE_CLOUD_DISABLE=1); state in .claude/.cloud/ and optional cloud.json are user-owned and never touched by kit_upgrade; see docs/CLOUD.md.
 Vault agent: agents/vault-keeper.md (Haiku leaf, called only by orchestrator) + skills/vault-protocol/SKILL.md + rules/28-project-vault.md
 MCP: inline-scoped Context7 + major-pinned Playwright; optional Serena documented only
 Plugins: none
