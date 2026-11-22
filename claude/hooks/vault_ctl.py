@@ -14,11 +14,18 @@ Isolation guarantees:
 - Hook entry points (`session-start`, `prompt-check`) always exit 0 and report failures inside
   the context line they emit.
 
-Subcommands: ensure, status, diff, commit, log, open, next-id, tracker, session-start, prompt-check.
+Subcommands: ensure, status, diff, commit, log, open, next-id, new, tracker, queue, log-event, session-start,
+prompt-check.
+
+Schema 2 (this file's notes layer): optional note fields `depends_on`, `priority`, `milestone`, `write_scope`;
+status `queued`; an append-only `events/events.jsonl`; a derived (never stored) ready/waiting queue; a
+`.vault-schema` marker. Schema 1 notes stay valid because every new field is optional.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -26,13 +33,19 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 VAULT_DIRNAME = "project-vault"
 BRANCH = "obsidian"
 LOCK_NAME = ".vault.lock"
-SYNC_MARKER = ".vault-synced"
+SYNC_MARKER = ".vault-synced"  # legacy mtime marker (1.5.0); still ignored, no longer written
+MANIFEST_NAME = ".vault-manifest.json"
+MANIFEST_VERSION = 1
+LOCK_LEASE_SECONDS = 120
+NEW_LOCK_TIMEOUT = 120.0
+STATUSES = ("new", "planned", "queued", "in-progress", "paused", "awaiting-feedback", "blocked", "done", "dropped")
 DIFF_CAP_BYTES = 20_000
 OPEN_LINE_CAP = 10
 GIT_TIMEOUT = 30
@@ -43,6 +56,18 @@ DONE_STATUSES = {"done", "dropped"}
 RESUME_STATUSES = {"in-progress", "paused"}
 TRACKER_START = "<!-- tracker:start -->"
 TRACKER_END = "<!-- tracker:end -->"
+SCHEMA_FILE = ".vault-schema"
+VAULT_SCHEMA_VERSION = 2
+EVENTS_PATH = "events/events.jsonl"
+QUEUE_VIEW_PATH = "views/queue.md"
+QUEUE_START = "<!-- queue:start -->"
+QUEUE_END = "<!-- queue:end -->"
+PRIORITIES = ("low", "normal", "high", "urgent")  # ascending urgency; a missing priority means normal
+EVENT_ACTORS = ("user", "claude", "orchestrator", "agent", "scheduler", "migration")
+QUEUE_ITEM_CAP = 40
+QUEUE_PROBLEM_CAP = 20
+DIAGRAM_NODE_CAP = 60
+MIGRATION_MESSAGE = f"claude(migrate): vault schema {VAULT_SCHEMA_VERSION}"
 # Environment variables that would redirect git away from the `-C <vault>` target.
 GIT_ENV_STRIP = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"}
 
@@ -52,7 +77,8 @@ SEED_FILES = {
         ".obsidian/cache\n"
         ".trash/\n"
         f"{SYNC_MARKER}\n"
-        f"{LOCK_NAME}\n"
+        f"{MANIFEST_NAME}*\n"
+        f"{LOCK_NAME}*\n"
     ),
     "Overview.md": (
         "# Project Overview\n\n"
@@ -165,12 +191,19 @@ def _write_text(path: Path, text: str) -> None:
         handle.write(text)
 
 
-def _write_seed_files(vault: Path) -> None:
+def _write_seed_files(vault: Path, fresh: bool = True) -> None:
+    """Write missing seed files. Only a vault created right now is born at the current schema; an existing vault
+    keeps its version until `migrate_vault` upgrades it, so seeding never dirties it with the marker."""
     vault.mkdir(parents=True, exist_ok=True)
     for name, text in SEED_FILES.items():
         target = vault / name
         if not target.exists():
             _write_text(target, text)
+    if fresh:
+        if not (vault / SCHEMA_FILE).exists():
+            _write_text(vault / SCHEMA_FILE, f"{VAULT_SCHEMA_VERSION}\n")
+        for folder in ("events", "views"):
+            (vault / folder).mkdir(exist_ok=True)
 
 
 def _ensure_exclude(project: Path) -> None:
@@ -219,12 +252,57 @@ def _vault_branch(vault: Path) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-def _touch_marker(vault: Path) -> None:
-    marker = vault / SYNC_MARKER
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(str(time.time()), encoding="ascii")
-    now = time.time()
-    os.utime(marker, (now, now))
+def _scan_vault(vault: Path) -> dict[str, dict[str, Any]]:
+    """Path -> {size, sha256} for every vault file outside the ignored Obsidian/git/bookkeeping paths."""
+    files: dict[str, dict[str, Any]] = {}
+    for root, dirs, names in os.walk(vault):
+        dirs[:] = [d for d in dirs if d not in {".obsidian", ".trash", ".git"}]
+        for name in names:
+            full = Path(root) / name
+            rel = full.relative_to(vault).as_posix()
+            if _ignored_for_detection(rel):
+                continue
+            digest = hashlib.sha256()
+            with open(full, "rb") as handle:
+                for chunk in iter(lambda: handle.read(65536), b""):
+                    digest.update(chunk)
+            files[rel] = {"size": full.stat().st_size, "sha256": digest.hexdigest()}
+    return files
+
+
+def _load_manifest(vault: Path) -> tuple[dict[str, dict[str, Any]] | None, str]:
+    """Return (files, state) with state ok | missing | corrupt; files is None unless state is ok."""
+    path = vault / MANIFEST_NAME
+    if not path.exists():
+        return None, "missing"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        files = data["files"]
+        if data.get("version") != MANIFEST_VERSION or not isinstance(files, dict):
+            raise ValueError("unsupported manifest")
+        for rel, meta in files.items():
+            if not (isinstance(rel, str) and isinstance(meta, dict) and isinstance(meta.get("size"), int)
+                    and isinstance(meta.get("sha256"), str)):
+                raise ValueError("malformed manifest entry")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None, "corrupt"
+    return files, "ok"
+
+
+def _write_manifest(vault: Path) -> None:
+    """Record the vault's current content as synced. Temp file + replace so a crash never leaves a torn manifest."""
+    payload = json.dumps({"version": MANIFEST_VERSION, "files": _scan_vault(vault)}, sort_keys=True)
+    final = vault / MANIFEST_NAME
+    temp = vault / f"{MANIFEST_NAME}.tmp-{os.getpid()}"
+    try:
+        with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _retry_io(lambda: os.replace(temp, final))
+    finally:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------------------
@@ -232,10 +310,61 @@ def _touch_marker(vault: Path) -> None:
 # --------------------------------------------------------------------------------------
 
 def ensure(project: Path) -> dict[str, Any]:
-    """Idempotently make the vault exist. Returns {"state": ..., "vault": ..., optional "detail"}.
+    """Idempotently make the vault exist, then apply the lazy schema migration.
 
-    States: existing, reattached, created, standalone, no-git, disabled, unavailable.
+    Returns {"state": ..., "vault": ..., optional "detail"}. States: existing, reattached, created, standalone,
+    no-git, disabled, unavailable. `migrated` is set when this call upgraded the schema; `migration` explains a
+    deferred or failed upgrade (the vault stays usable: schema 1 notes are valid schema 2 notes).
     """
+    result = _ensure_vault(project)
+    if result["state"] in {"existing", "reattached", "created", "standalone", "no-git"}:
+        try:
+            outcome = migrate_vault(Path(project).resolve())
+        except (VaultError, GitMissing, OSError) as exc:
+            outcome = f"failed: {exc}"
+        if outcome == "applied":
+            result["migrated"] = f"schema {VAULT_SCHEMA_VERSION}"
+        elif outcome != "current":
+            result["migration"] = outcome
+    return result
+
+
+def migrate_vault(project: Path) -> str:
+    """Lazy schema 1 -> 2 upgrade: add the version marker and the `events/` and `views/` folders only.
+
+    Returns `current`, `applied`, or `deferred: <reason>`. Deferred while the vault holds uncommitted edits so the
+    migration commit can never swallow user changes into Claude's history; it runs once the vault is clean.
+    """
+    vault = vault_path(project)
+    mode = vault_mode(project)
+    if mode == "missing" or _schema_version(vault) >= VAULT_SCHEMA_VERSION:
+        return "current"
+    if mode == "git" and _vault_branch(vault) != BRANCH:
+        return f"deferred: vault HEAD is not {BRANCH!r}"
+    with _VaultLock(vault / LOCK_NAME):
+        if _schema_version(vault) >= VAULT_SCHEMA_VERSION:
+            return "current"
+        if _git_dirty(vault) if mode == "git" else _plain_dirty(vault)[0]:
+            return "deferred: vault has uncommitted edits"
+        _write_text(vault / SCHEMA_FILE, f"{VAULT_SCHEMA_VERSION}\n")
+        for folder in ("events", "views"):
+            (vault / folder).mkdir(exist_ok=True)
+        if mode == "git":
+            _commit_all(vault, MIGRATION_MESSAGE)
+        else:
+            _write_manifest(vault)
+    return "applied"
+
+
+def _schema_version(vault: Path) -> int:
+    try:
+        return int((vault / SCHEMA_FILE).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 1
+
+
+def _ensure_vault(project: Path) -> dict[str, Any]:
+    """Create or reattach the vault; `ensure` adds the migration step on top."""
     project = Path(project).resolve()
     vault = vault_path(project)
     result: dict[str, Any] = {"vault": str(vault)}
@@ -253,13 +382,15 @@ def ensure(project: Path) -> dict[str, Any]:
             vault.rmdir()
 
         if not has_git:
-            _write_seed_files(vault)
-            if not (vault / SYNC_MARKER).exists():
-                _touch_marker(vault)
-            return {**result, "state": "no-git", "detail": "git not found; change detection uses file mtimes"}
+            _write_seed_files(vault, fresh=not non_empty)
+            if not non_empty:
+                # Only a vault created right now starts synced; an existing one without a manifest stays dirty.
+                _write_manifest(vault)
+            return {**result, "state": "no-git", "detail": "git not found; change detection uses a content manifest"}
 
         if non_empty:
-            return {**result, **_init_standalone(vault)}
+            _ensure_exclude(project)  # no-op when the host project is not a git repository
+            return {**result, **_init_standalone(vault, fresh=False)}
 
         in_repo = _pgit(project, ["rev-parse", "--is-inside-work-tree"]).stdout.strip() == "true"
         if in_repo:
@@ -275,6 +406,7 @@ def ensure(project: Path) -> dict[str, Any]:
             if has_commit:
                 _ensure_exclude(project)
                 return {**result, **_create_orphan_worktree(project, vault)}
+        _ensure_exclude(project)  # unborn-HEAD host repos land here; non-git hosts are skipped inside
         return {**result, **_init_standalone(vault)}
     except GitMissing:
         return {**result, "state": "unavailable", "detail": "git disappeared during setup"}
@@ -301,7 +433,7 @@ def _create_orphan_worktree(project: Path, vault: Path) -> dict[str, Any]:
     return {"state": "created"}
 
 
-def _init_standalone(vault: Path) -> dict[str, Any]:
+def _init_standalone(vault: Path, fresh: bool = True) -> dict[str, Any]:
     vault.mkdir(parents=True, exist_ok=True)
     init = _run_git(["init", "-q", "-b", BRANCH, str(vault)])
     if init.returncode != 0:
@@ -309,7 +441,7 @@ def _init_standalone(vault: Path) -> dict[str, Any]:
         if init.returncode != 0:
             return {"state": "unavailable", "detail": f"git init failed: {_git_error(init)}"}
         _vgit(vault, ["symbolic-ref", "HEAD", f"refs/heads/{BRANCH}"])
-    _write_seed_files(vault)
+    _write_seed_files(vault, fresh=fresh)
     _commit_all(vault, BOOT_MESSAGE)
     return {"state": "standalone"}
 
@@ -320,24 +452,25 @@ def _init_standalone(vault: Path) -> dict[str, Any]:
 
 def _ignored_for_detection(rel: str) -> bool:
     """Paths whose changes never need keeper attention (Obsidian UI state, trash, bookkeeping)."""
-    first = rel.replace("\\", "/").split("/", 1)[0]
-    return first in {".obsidian", ".trash", ".git"} or rel in {SYNC_MARKER, LOCK_NAME}
+    norm = rel.replace("\\", "/")
+    first = norm.split("/", 1)[0]
+    return (first in {".obsidian", ".trash", ".git"} or norm == SYNC_MARKER
+            or norm.startswith(LOCK_NAME) or norm.startswith(MANIFEST_NAME))
 
 
-def _plain_dirty(vault: Path) -> list[str]:
-    marker = vault / SYNC_MARKER
-    threshold = marker.stat().st_mtime if marker.exists() else 0.0
-    dirty: list[str] = []
-    for root, dirs, files in os.walk(vault):
-        dirs[:] = [d for d in dirs if d not in {".obsidian", ".trash", ".git"}]
-        for name in files:
-            full = Path(root) / name
-            rel = full.relative_to(vault).as_posix()
-            if _ignored_for_detection(rel):
-                continue
-            if full.stat().st_mtime > threshold:
-                dirty.append(rel)
-    return sorted(dirty)
+def _plain_dirty(vault: Path) -> tuple[list[str], str]:
+    """Dirty files in a no-git vault by comparing content with the manifest written at the last sync.
+
+    A missing or corrupt manifest never reads as clean: every file is reported plus a sentinel entry, which
+    stays until `commit` records a fresh manifest.
+    """
+    current = _scan_vault(vault)
+    recorded, state = _load_manifest(vault)
+    if recorded is None:
+        return sorted(current) + [f"({MANIFEST_NAME} {state}: all files unsynced)"], state
+    dirty = {rel for rel, meta in current.items() if recorded.get(rel) != meta}
+    dirty |= set(recorded) - set(current)
+    return sorted(dirty), state
 
 
 def _git_dirty(vault: Path) -> list[str]:
@@ -380,8 +513,9 @@ def status(project: Path) -> dict[str, Any]:
     # `now` and `project_branch` exist because the keeper has no clock and no git access of its own.
     now = time.strftime("%Y-%m-%dT%H:%M")
     if mode == "plain":
-        dirty = _plain_dirty(vault)
-        return {"mode": "no-git", "dirty": dirty, "count": len(dirty), "now": now, "project_branch": ""}
+        dirty, manifest_state = _plain_dirty(vault)
+        return {"mode": "no-git", "dirty": dirty, "count": len(dirty), "now": now, "project_branch": "",
+                "manifest": manifest_state}
     dirty = _git_dirty(vault)
     return {"mode": "git", "branch": _vault_branch(vault), "dirty": dirty, "count": len(dirty),
             "now": now, "project_branch": _project_branch(project)}
@@ -393,7 +527,7 @@ def diff(project: Path) -> str:
     vault = vault_path(project)
     if vault_mode(project) != "git":
         info = status(project)
-        return "no git history in this vault; changed files (by mtime):\n" + "\n".join(info["dirty"])
+        return "no git history in this vault; files changed since the last sync:\n" + "\n".join(info["dirty"])
     has_head = _vgit(vault, ["rev-parse", "--verify", "-q", "HEAD"]).returncode == 0
     text = ""
     if has_head:
@@ -410,37 +544,148 @@ def diff(project: Path) -> str:
     return text
 
 
-class _VaultLock:
-    """Exclusive-create lock so two commits cannot interleave in the vault."""
+def _pid_alive(pid: int) -> bool:
+    """Whether a process exists. Uncertain answers count as alive so a live lock is never reclaimed by mistake."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        # os.kill(pid, 0) would terminate the process on Windows, so query it instead.
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        handle = kernel32.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() != 87  # only ERROR_INVALID_PARAMETER means "no such process"
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
-    def __init__(self, path: Path, timeout: float = 10.0):
+
+def _retry_io(action, attempts: int = 40):
+    """Run a file operation, retrying briefly on Windows sharing violations (scanners, concurrent readers)."""
+    for attempt in range(attempts):
+        try:
+            return action()
+        except PermissionError:
+            if os.name != "nt" or attempt == attempts - 1:
+                raise
+            time.sleep(0.05)
+
+
+def _create_exclusive(path: Path) -> int | None:
+    """O_EXCL create; None when the name is taken. Windows reports a delete-pending name as PermissionError."""
+    try:
+        return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return None
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        return None
+
+
+class _VaultLock:
+    """Cross-process lock: an O_EXCL-created file recording owner pid, token, and lease expiry.
+
+    A lock is stale when its owner process is gone or its lease has expired. A lock file that stays unreadable
+    for UNREADABLE_GRACE seconds (writer crashed mid-write) is stale too; this is timed on the contender's
+    monotonic clock because file mtimes are not reliable on Windows. Stale locks are removed under a short-lived
+    `.reclaim` guard that re-checks staleness, so a contender does not delete a lock another process just
+    acquired. Release removes the file only while it still carries this holder's token.
+    """
+
+    UNREADABLE_GRACE = 10.0
+
+    def __init__(self, path: Path, timeout: float = 10.0, lease: float = LOCK_LEASE_SECONDS):
         self.path = path
         self.timeout = timeout
+        self.lease = lease
+        self.token = uuid.uuid4().hex
         self.acquired = False
+        self._unreadable_since: dict[Path, float] = {}
+
+    @staticmethod
+    def _read_owner(path: Path) -> dict[str, Any] | None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data.get("pid"), int) and isinstance(data.get("lease_until"), (int, float)):
+                return data
+        except (OSError, ValueError, AttributeError):
+            pass
+        return None
+
+    def _is_stale(self, path: Path) -> bool:
+        owner = self._read_owner(path)
+        if owner is None:
+            first_seen = self._unreadable_since.setdefault(path, time.monotonic())
+            return time.monotonic() - first_seen > self.UNREADABLE_GRACE
+        self._unreadable_since.pop(path, None)
+        if _pid_alive(owner["pid"]) and time.time() <= owner["lease_until"]:
+            return False
+        # The owner may have released normally and a new holder taken over while we were deciding, so
+        # confirm the same lock is still in place now that its owner is known to be gone or expired.
+        again = self._read_owner(path)
+        return again is not None and again["pid"] == owner["pid"] and again.get("token") == owner.get("token")
+
+    def _reclaim_if_stale(self) -> None:
+        guard = self.path.with_name(self.path.name + ".reclaim")
+        fd = _create_exclusive(guard)
+        if fd is None:
+            if guard.exists() and self._is_stale(guard):
+                try:
+                    guard.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"pid": os.getpid(), "token": self.token, "lease_until": time.time() + 30}, handle)
+        try:
+            if self.path.exists() and self._is_stale(self.path):
+                self.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        finally:
+            with contextlib.suppress(OSError):
+                _retry_io(lambda: guard.unlink(missing_ok=True))
 
     def __enter__(self):
         deadline = time.monotonic() + self.timeout
         while True:
-            try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                with os.fdopen(fd, "w", encoding="ascii") as handle:
-                    handle.write(f"{os.getpid()} {time.time()}\n")
-                self.acquired = True
-                return self
-            except FileExistsError:
-                try:
-                    if time.time() - self.path.stat().st_mtime > 60:
-                        self.path.unlink(missing_ok=True)
-                        continue
-                except FileNotFoundError:
-                    continue
+            fd = _create_exclusive(self.path)
+            if fd is None:
+                self._reclaim_if_stale()
                 if time.monotonic() >= deadline:
-                    raise VaultError("vault lock timed out; another commit may be running")
+                    raise VaultError("vault lock timed out; another vault operation may be running")
                 time.sleep(0.05)
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump({"pid": os.getpid(), "token": self.token, "lease_until": time.time() + self.lease}, handle)
+            self.acquired = True
+            return self
 
     def __exit__(self, exc_type, exc, tb):
-        if self.acquired:
-            self.path.unlink(missing_ok=True)
+        if not self.acquired:
+            return
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if data.get("token") == self.token:
+                _retry_io(lambda: self.path.unlink(missing_ok=True))
+        except (OSError, ValueError, AttributeError):
+            pass
 
 
 def commit(project: Path, actor: str, message: str | None) -> tuple[int, str]:
@@ -453,7 +698,8 @@ def commit(project: Path, actor: str, message: str | None) -> tuple[int, str]:
     if mode == "missing":
         raise VaultError("vault does not exist; run `ensure` first")
     if mode == "plain":
-        _touch_marker(vault)
+        with _VaultLock(vault / LOCK_NAME):
+            _write_manifest(vault)
         return 0, "no-git-synced"
     branch = _vault_branch(vault)
     if branch != BRANCH:
@@ -506,6 +752,23 @@ def _wikilinks(value: str) -> list[str]:
     return [m.strip() for m in re.findall(r"\[\[([^\]|#]+)", value)]
 
 
+def _list_field(value: str) -> list[str]:
+    """Items of an inline list (`["a", "[[b]]"]` or `a, b`); quotes, brackets, commas, and whitespace separate."""
+    return re.findall(r"[^,\[\]\"'\s]+", value)
+
+
+def _id_token(token: str) -> str:
+    """`T-0007` from `T-0007` or a file stem such as `T-0007-fix-login`."""
+    match = re.match(r"^([IT]-\d+)", token)
+    return match.group(1) if match else token
+
+
+def _clean_scope(entry: str) -> str:
+    """Normalized path prefix: forward slashes, no `.`/empty segments; `.` means the whole project."""
+    parts = [seg for seg in entry.replace("\\", "/").strip().split("/") if seg and seg != "."]
+    return "/".join(parts) or "."
+
+
 def load_notes(project: Path) -> list[dict[str, Any]]:
     vault = vault_path(Path(project))
     notes: list[dict[str, Any]] = []
@@ -526,6 +789,10 @@ def load_notes(project: Path) -> list[dict[str, Any]]:
                 "title": meta.get("title") or path.stem,
                 "status": meta.get("status") or "new",
                 "parents": _wikilinks(meta.get("parents", "")),
+                "depends_on": [_id_token(t) for t in _list_field(meta.get("depends_on", ""))],
+                "priority": meta.get("priority", "").strip().lower(),
+                "milestone": meta.get("milestone", "").strip(),
+                "write_scope": [_clean_scope(t) for t in _list_field(meta.get("write_scope", ""))],
             })
     return notes
 
@@ -573,6 +840,356 @@ def next_id(project: Path, kind: str) -> str:
             if match:
                 highest = max(highest, int(match.group(1)))
     return f"{prefix}-{highest + 1:04d}"
+
+
+def _slugify(title: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-")
+    return slug or "untitled"
+
+
+def _resolve_parents(project: Path, parents: list[str]) -> list[str]:
+    stems = {n["stem"]: n["stem"] for n in load_notes(project)}
+    by_id = {n["id"]: n["stem"] for n in load_notes(project)}
+    resolved: list[str] = []
+    for token in parents:
+        stem = stems.get(token) or by_id.get(token) or by_id.get("-".join(token.split("-")[:2]))
+        if not stem:
+            raise VaultError(f"--parent {token!r} does not match an existing note")
+        resolved.append(stem)
+    return resolved
+
+
+def _validated_scopes(entries: list[str]) -> list[str]:
+    scopes: list[str] = []
+    for entry in entries:
+        scope = _clean_scope(entry)
+        if (".." in scope.split("/") or re.match(r"^[A-Za-z]:", entry) or entry.startswith(("/", "\\"))
+                or not re.fullmatch(r"[\w.@+\-/]+", scope)):
+            raise VaultError(f"--write-scope {entry!r} must be a relative path prefix of plain characters")
+        scopes.append(scope)
+    if len(scopes) > 10:
+        raise VaultError("--write-scope accepts at most 10 entries")
+    return list(dict.fromkeys(scopes))
+
+
+def _resolve_dependencies(project: Path, tokens: list[str]) -> list[str]:
+    known = {n["id"] for n in load_notes(project)}
+    ids = [_id_token(t) for t in tokens]
+    missing = [i for i in ids if i not in known]
+    if missing:
+        raise VaultError(f"--depends-on {missing[0]!r} does not match an existing note")
+    return list(dict.fromkeys(ids))
+
+
+def create_note(project: Path, kind: str, title: str, status: str, parents: list[str], source: str,
+                depends_on: list[str] | None = None, priority: str = "", milestone: str = "",
+                write_scope: list[str] | None = None) -> dict[str, Any]:
+    """Atomically allocate the next ID and create the note: lock, id, temp file + replace, event, tracker, commit.
+
+    Optional scheduling fields (`depends_on`, `priority`, `milestone`, `write_scope`) are written only when given.
+
+    Refuses when the vault has uncommitted changes, because the commit would otherwise record user edits as
+    Claude's; run `commit --actor user` first.
+    """
+    project = Path(project).resolve()
+    vault = vault_path(project)
+    if os.environ.get("CLAUDE_VAULT_DISABLE") == "1":
+        raise VaultError("vault is disabled")
+    mode = vault_mode(project)
+    if mode == "missing":
+        raise VaultError("vault does not exist; run `ensure` first")
+    if kind not in {"task", "issue"} or status not in STATUSES:
+        raise VaultError("invalid --kind or --status")
+    clean_title = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", title).split())[:120]
+    if not clean_title:
+        raise VaultError("title (-m) must not be empty")
+    if mode == "git" and _vault_branch(vault) != BRANCH:
+        raise VaultError(f"refusing to create: vault HEAD is not {BRANCH!r}")
+    if priority and priority not in PRIORITIES:
+        raise VaultError("--priority must be one of: " + ", ".join(PRIORITIES))
+    if milestone and not re.fullmatch(r"[\w.\-]{1,40}", milestone):
+        raise VaultError("--milestone must be 1-40 letters, digits, dots, dashes, or underscores")
+    scopes = _validated_scopes(write_scope or [])
+    now = time.strftime("%Y-%m-%dT%H:%M")
+    with _VaultLock(vault / LOCK_NAME, timeout=NEW_LOCK_TIMEOUT):
+        dirty = _git_dirty(vault) if mode == "git" else _plain_dirty(vault)[0]
+        if dirty:
+            raise VaultError("vault has uncommitted changes (" + ", ".join(dirty[:5])
+                             + "); run `commit --actor user` first")
+        parent_stems = _resolve_parents(project, parents)
+        dependency_ids = _resolve_dependencies(project, depends_on or [])
+        note_id = next_id(project, kind)
+        folder = vault / ("issues" if kind == "issue" else "tasks")
+        folder.mkdir(parents=True, exist_ok=True)
+        if any(folder.glob(f"{note_id}*")):
+            raise VaultError(f"id collision on {note_id}")
+        final = folder / f"{note_id}-{_slugify(clean_title)}.md"
+        parent_list = ", ".join(f'"[[{stem}]]"' for stem in parent_stems)
+        started = now if status == "in-progress" else ""
+        extra = ""
+        if dependency_ids:
+            extra += "depends_on: [" + ", ".join(f'"{d}"' for d in dependency_ids) + "]\n"
+        if priority:
+            extra += f"priority: {priority}\n"
+        if milestone:
+            extra += f"milestone: {milestone}\n"
+        if scopes:
+            extra += "write_scope: [" + ", ".join(f'"{s}"' for s in scopes) + "]\n"
+        text = (f"---\ntype: {kind}\nid: {note_id}\ntitle: {clean_title}\nstatus: {status}\n"
+                f"parents: [{parent_list}]\nrelated: []\n{extra}created: {now}\nstarted: {started}\nfinished:\n"
+                f"branch: {_project_branch(project) if mode == 'git' else ''}\nsource: {source}\n---\n"
+                f"## Problem\n## Plan\n## Children\n## User\n## Log\n"
+                f"- {now} {'started' if started else 'created'}\n")
+        temp = folder / f".{final.name}.tmp-{os.getpid()}"
+        try:
+            with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _retry_io(lambda: os.replace(temp, final))
+        finally:
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
+        _append_event(vault, note_id, "created", "user" if source == "user" else "claude", "", status, clean_title)
+        write_tracker(project)
+        if mode == "git":
+            _, commit_ref = _commit_all(vault, f"claude(new): {note_id} {clean_title}"[:300])
+        else:
+            _write_manifest(vault)
+            commit_ref = "no-git-synced"
+    return {"id": note_id, "path": final.relative_to(vault).as_posix(), "commit": commit_ref}
+
+
+# --------------------------------------------------------------------------------------
+# events and queue (schema 2)
+# --------------------------------------------------------------------------------------
+
+def _one_line(text: str, limit: int) -> str:
+    return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", text).split())[:limit]
+
+
+def _append_event(vault: Path, entity: str, event_type: str, actor: str, previous: str, new: str,
+                  summary: str) -> dict[str, str]:
+    """Append one JSON line to the events log. The caller holds the vault lock, which also serializes event ids."""
+    path = vault / EVENTS_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    lead = ""
+    if path.exists():
+        data = path.read_bytes()
+        count = sum(1 for line in data.splitlines() if line.strip())
+        lead = "" if not data or data.endswith(b"\n") else "\n"  # repair a torn final line from a crashed writer
+    event = {"id": f"E-{count + 1:06d}", "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+             "entity": entity, "type": event_type, "actor": actor, "from": previous, "to": new,
+             "summary": _one_line(summary, 200)}
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(lead + json.dumps(event) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    return event
+
+
+def _write_under_lock(project: Path, message: str, mutate) -> str:
+    """Run `mutate(vault)` under the vault lock, then commit it with `message`.
+
+    Unlike `new`, this does not refuse a dirty vault: when the vault already held uncommitted edits the change is
+    left for the operation's final commit (returns `deferred`) so user edits are never committed as Claude's.
+    """
+    project = Path(project).resolve()
+    if os.environ.get("CLAUDE_VAULT_DISABLE") == "1":
+        raise VaultError("vault is disabled")
+    mode = vault_mode(project)
+    vault = vault_path(project)
+    if mode == "missing":
+        raise VaultError("vault does not exist; run `ensure` first")
+    if mode == "git" and _vault_branch(vault) != BRANCH:
+        raise VaultError(f"refusing to write: vault HEAD is not {BRANCH!r}")
+    with _VaultLock(vault / LOCK_NAME, timeout=NEW_LOCK_TIMEOUT):
+        was_clean = not (_git_dirty(vault) if mode == "git" else _plain_dirty(vault)[0])
+        mutate(vault)
+        if not was_clean:
+            return "deferred"
+        if mode == "git":
+            return _commit_all(vault, message[:300])[1]
+        _write_manifest(vault)
+        return "no-git-synced"
+
+
+def log_event(project: Path, entity: str, event_type: str, actor: str, previous: str, new: str,
+              summary: str) -> dict[str, Any]:
+    project = Path(project).resolve()
+    if entity not in {n["id"] for n in load_notes(project)}:
+        raise VaultError(f"--entity {entity!r} does not match an existing note id")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", event_type):
+        raise VaultError("--type must be lowercase letters, digits, and dashes")
+    if actor not in EVENT_ACTORS:
+        raise VaultError("--actor must be one of: " + ", ".join(EVENT_ACTORS))
+    if any(value and value not in STATUSES for value in (previous, new)):
+        raise VaultError("--from/--to must be a status: " + ", ".join(STATUSES))
+    if not _one_line(summary, 200):
+        raise VaultError("summary (-m) must not be empty")
+    written: list[dict[str, str]] = []
+    commit_ref = _write_under_lock(
+        project, f"claude(event): {entity} {event_type}",
+        lambda vault: written.append(_append_event(vault, entity, event_type, actor, previous, new, summary)))
+    return {"event": written[0]["id"], "commit": commit_ref}
+
+
+def _scope_segments(scope: str) -> list[str]:
+    return [] if scope == "." else scope.casefold().split("/")
+
+
+def _scopes_overlap(first: list[str], second: list[str]) -> bool:
+    """True when two write scopes may touch the same path. An empty scope is unknown, so it conflicts with all."""
+    if not first or not second:
+        return True
+    for left in first:
+        for right in second:
+            a, b = _scope_segments(left), _scope_segments(right)
+            size = min(len(a), len(b))
+            if a[:size] == b[:size]:
+                return True
+    return False
+
+
+def _find_cycles(deps: dict[str, list[str]]) -> list[list[str]]:
+    """Groups of note ids that depend on each other, directly or transitively (ids absent from `deps` ignored)."""
+    reach: dict[str, set[str]] = {}
+    for start in deps:
+        seen: set[str] = set()
+        stack = [d for d in deps[start] if d in deps]
+        while stack:
+            node = stack.pop()
+            if node not in seen:
+                seen.add(node)
+                stack.extend(d for d in deps[node] if d in deps and d not in seen)
+        reach[start] = seen
+    groups: list[list[str]] = []
+    assigned: set[str] = set()
+    for node in sorted(n for n in deps if n in reach[n]):
+        if node not in assigned:
+            group = sorted({node} | {m for m in reach[node] if node in reach[m]})
+            assigned.update(group)
+            groups.append(group)
+    return groups
+
+
+def compute_queue(notes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Derive `ready | waiting-dependency | waiting-conflict` for every `queued` note; nothing is stored.
+
+    A dependency is satisfied only by status `done`. Cyclic and missing dependencies keep a note waiting and are
+    listed under `problems`. Candidates are taken by priority then id; each conflicts with in-progress notes and
+    with earlier-ready notes when their write scopes overlap or either scope is empty (serial execution).
+    """
+    by_id = {n["id"]: n for n in notes}
+    deps = {n["id"]: n["depends_on"] for n in notes}
+    problems = [f"{n['id']} depends on missing {d}" for n in notes for d in n["depends_on"] if d not in by_id]
+    cycles = _find_cycles(deps)
+    problems += ["cycle: " + " -> ".join(group + group[:1]) for group in cycles]
+    cyclic = {i for group in cycles for i in group}
+    active = [n for n in notes if n["status"] == "in-progress"]
+    rank = {name: index for index, name in enumerate(PRIORITIES)}
+    queued = sorted((n for n in notes if n["status"] == "queued"),
+                    key=lambda n: (-rank.get(n["priority"], rank["normal"]), n["id"]))
+    rows: list[dict[str, Any]] = []
+    accepted: list[dict[str, Any]] = []
+    for note in queued:
+        reasons = ["cycle"] if note["id"] in cyclic else []
+        for dep in note["depends_on"]:
+            if dep not in by_id:
+                reasons.append(f"missing {dep}")
+            elif by_id[dep]["status"] != "done":
+                reasons.append(f"waits {dep} ({by_id[dep]['status']})")
+        if reasons:
+            derived = "waiting-dependency"
+        else:
+            blockers = [o["id"] for o in active + accepted
+                        if o["id"] != note["id"] and _scopes_overlap(note["write_scope"], o["write_scope"])]
+            if blockers:
+                derived, reasons = "waiting-conflict", [f"conflicts {b}" for b in blockers[:3]]
+            else:
+                derived = "ready"
+                accepted.append(note)
+        rows.append({"id": note["id"], "stem": note["stem"], "derived": derived,
+                     "priority": note["priority"] or "normal", "milestone": note["milestone"], "reasons": reasons})
+    counts = {name: sum(1 for r in rows if r["derived"] == name)
+              for name in ("ready", "waiting-dependency", "waiting-conflict")}
+    return {"queue": rows, "active": [n["id"] for n in active], "counts": counts, "problems": problems}
+
+
+def _splice_block(existing: str | None, start: str, end: str, block: str, header: str) -> str:
+    """Replace the text between two markers (inclusive), or append the block when the markers are absent."""
+    text = (existing if existing is not None else header).replace("\r\n", "\n")
+    first, last = text.find(start), text.find(end)
+    if first >= 0 and last > first:
+        text = text[:first] + block + text[last + len(end):]
+    else:
+        text = text.rstrip("\n") + "\n\n" + block + "\n"
+    return text if text.endswith("\n") else text + "\n"
+
+
+def render_queue_view(notes: list[dict[str, Any]], result: dict[str, Any]) -> str:
+    """Marker-delimited block: a Mermaid dependency DAG (prerequisite --> dependent) and the derived queue."""
+    by_id = {n["id"]: n for n in notes}
+    involved = {n["id"] for n in notes if n["depends_on"] or n["status"] in {"queued", "in-progress"}}
+    involved |= {d for n in notes for d in n["depends_on"] if d in by_id}
+    shown = sorted(involved)[:DIAGRAM_NODE_CAP]
+
+    def node(note_id: str) -> str:
+        return re.sub(r"\W", "_", note_id)
+
+    lines = ["```mermaid", "flowchart LR"]
+    for note_id in shown:
+        title = re.sub(r"[^A-Za-z0-9 ._:/-]", "", by_id[note_id]["title"])[:40].strip()
+        lines.append(f'  {node(note_id)}["{note_id} {title} ({by_id[note_id]["status"]})"]')
+    for note_id in shown:
+        for dep in by_id[note_id]["depends_on"]:
+            if dep in by_id and dep in shown:
+                lines.append(f"  {node(dep)} --> {node(note_id)}")
+            elif dep not in by_id:
+                label = re.sub(r"[^A-Za-z0-9._:/-]", "", dep)
+                lines.append(f'  X_{node(dep)}["{label} (missing)"] --> {node(note_id)}')
+    lines.append("```")
+    lines += ["", "Queue (derived; not stored):"]
+    for row in result["queue"][:QUEUE_ITEM_CAP]:
+        extra = ", ".join(x for x in (row["priority"], row["milestone"]) if x)
+        why = f" - {'; '.join(row['reasons'])}" if row["reasons"] else ""
+        lines.append(f"1. [[{row['stem']}]] **{row['derived']}** ({extra}){why}")
+    if not result["queue"]:
+        lines.append("- empty")
+    if result["active"]:
+        lines += ["", "In progress: " + ", ".join(result["active"])]
+    if result["problems"]:
+        lines += ["", "Problems:"] + [f"- {p}" for p in result["problems"][:QUEUE_PROBLEM_CAP]]
+    return f"{QUEUE_START}\n" + "\n".join(lines) + f"\n{QUEUE_END}"
+
+
+def queue_report(project: Path, write_view: bool) -> dict[str, Any]:
+    """Bounded queue report; `write_view` also regenerates only the marked region of `views/queue.md`."""
+    project = Path(project).resolve()
+    notes = load_notes(project)
+    result = compute_queue(notes)
+    report: dict[str, Any] = {
+        "counts": result["counts"], "active": result["active"],
+        "queue": [{k: r[k] for k in ("id", "derived", "priority", "milestone", "reasons")}
+                  for r in result["queue"][:QUEUE_ITEM_CAP]],
+        "problems": result["problems"][:QUEUE_PROBLEM_CAP],
+    }
+    if len(result["queue"]) > QUEUE_ITEM_CAP:
+        report["queue_truncated"] = len(result["queue"]) - QUEUE_ITEM_CAP
+    if len(result["problems"]) > QUEUE_PROBLEM_CAP:
+        report["problems_truncated"] = len(result["problems"]) - QUEUE_PROBLEM_CAP
+    if write_view:
+        block = render_queue_view(notes, result)
+
+        def write(vault: Path) -> None:
+            target = vault / QUEUE_VIEW_PATH
+            existing = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
+            _write_text(target, _splice_block(existing, QUEUE_START, QUEUE_END, block, "# Queue\n"))
+
+        report["view"] = QUEUE_VIEW_PATH
+        report["commit"] = _write_under_lock(project, "claude(queue): refresh queue view", write)
+    return report
 
 
 def render_tracker(notes: list[dict[str, Any]]) -> str:
@@ -657,6 +1274,8 @@ def build_session_start(project: Path) -> str:
     header = (f"VAULT: {state} | dirty={current['count']} | open={len(items)} | "
               f"inbox={summary['inbox_unprocessed']} | resume={','.join(summary['resume']) or 'none'}")
     lines = [header]
+    if info.get("migration"):
+        lines.append(f"MIGRATION: {info['migration']}")
     if current["count"]:
         lines.append("DIRTY: " + ", ".join(current["dirty"][:8]) + (" ..." if current["count"] > 8 else ""))
     for item in items[:OPEN_LINE_CAP]:
@@ -708,24 +1327,52 @@ def _run_hook(kind: str, project_arg: str | None) -> int:
 # CLI
 # --------------------------------------------------------------------------------------
 
+def _csv(value: str) -> list[str]:
+    return [item for item in value.split(",") if item]
+
+
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="vault_ctl.py", description="Project vault controller.")
+    # allow_abbrev=False everywhere: the vault guard matches literal flags, so `--pro` must not mean `--project`.
+    parser = argparse.ArgumentParser(prog="vault_ctl.py", description="Project vault controller.", allow_abbrev=False)
     parser.add_argument("--project", help="project directory (default: CLAUDE_PROJECT_DIR, then cwd)")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("ensure")
-    sub.add_parser("status")
-    sub.add_parser("diff")
-    commit_p = sub.add_parser("commit")
+
+    def add(name: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, allow_abbrev=False)
+
+    add("ensure")
+    add("status")
+    add("diff")
+    commit_p = add("commit")
     commit_p.add_argument("--actor", required=True, choices=["user", "claude"])
     commit_p.add_argument("-m", "--message")
-    log_p = sub.add_parser("log")
+    log_p = add("log")
     log_p.add_argument("-n", type=int, default=10)
-    sub.add_parser("open")
-    id_p = sub.add_parser("next-id")
+    add("open")
+    id_p = add("next-id")
     id_p.add_argument("kind", choices=["issue", "task"])
-    sub.add_parser("tracker")
-    sub.add_parser("session-start")
-    sub.add_parser("prompt-check")
+    new_p = add("new")
+    new_p.add_argument("--kind", required=True, choices=["issue", "task"])
+    new_p.add_argument("-m", "--title", required=True, help="note title")
+    new_p.add_argument("--status", default="in-progress", choices=list(STATUSES))
+    new_p.add_argument("--parent", action="append", default=[], help="parent note id or file stem (repeatable)")
+    new_p.add_argument("--source", default="claude", choices=["claude", "user"])
+    new_p.add_argument("--depends-on", type=_csv, default=[], help="comma-separated prerequisite note ids")
+    new_p.add_argument("--priority", choices=list(PRIORITIES))
+    new_p.add_argument("--milestone", default="")
+    new_p.add_argument("--write-scope", type=_csv, default=[], help="comma-separated relative path prefixes")
+    add("tracker")
+    queue_p = add("queue")
+    queue_p.add_argument("--write-view", action="store_true", help="regenerate the marked region of views/queue.md")
+    event_p = add("log-event")
+    event_p.add_argument("--entity", required=True, help="existing note id")
+    event_p.add_argument("--type", required=True, help="event type, e.g. started, queued, completed")
+    event_p.add_argument("--actor", required=True, choices=list(EVENT_ACTORS))
+    event_p.add_argument("--from", dest="from_status", default="", help="previous status")
+    event_p.add_argument("--to", dest="to_status", default="", help="new status")
+    event_p.add_argument("-m", "--summary", required=True)
+    add("session-start")
+    add("prompt-check")
     return parser
 
 
@@ -758,8 +1405,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(open_items(project)))
         elif args.command == "next-id":
             print(next_id(project, args.kind))
+        elif args.command == "new":
+            print(json.dumps(create_note(
+                project, args.kind, args.title, args.status, args.parent, args.source, depends_on=args.depends_on,
+                priority=args.priority or "", milestone=args.milestone, write_scope=args.write_scope)))
         elif args.command == "tracker":
             print(json.dumps(write_tracker(project)))
+        elif args.command == "queue":
+            print(json.dumps(queue_report(project, args.write_view)))
+        elif args.command == "log-event":
+            print(json.dumps(log_event(project, args.entity, args.type, args.actor, args.from_status,
+                                       args.to_status, args.summary)))
         return 0
     except (VaultError, GitMissing, OSError) as exc:
         print(f"vault_ctl {args.command} failed: {exc}", file=sys.stderr)

@@ -6,6 +6,7 @@ but a host repository may keep additional .claude agents, skills, rules, playboo
 """
 from pathlib import Path
 import json
+import os
 import re
 import sys
 
@@ -58,7 +59,9 @@ EXPECTED_SKILLS = {
     "vault-protocol",
 }
 EXPECTED_PLAYBOOKS = {"feature-development.md", "bug-fix.md", "refactor-review.md", "audit-review.md", "README.md"}
-PATH_SCOPED_RULES = {"140-testing.md", "170-ui-ux.md", "180-api.md", "190-data.md", "230-generated-code.md"}
+PATH_SCOPED_RULES = {"110-documentation.md", "120-dependencies.md", "140-testing.md", "170-ui-ux.md", "180-api.md",
+                     "190-data.md", "230-generated-code.md"}
+ALWAYS_LOADED_MAX_CHARS = 12000
 TASK_BUDGETS = {"TRIVIAL": 4, "SMALL": 6, "MODERATE": 12, "COMPLEX": 24}
 TASK_BUDGET_RULE = RULES / "18-task-sizing-and-delegation.md"
 
@@ -85,7 +88,9 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
+            ROOT / "evals" / "migrations" / "baseline-1.4.2.json", ROOT / "evals" / "migrations" / "baseline-1.5.0.json",
             ROOT / "rules" / "28-project-vault.md", HOOK, STOP_HOOK, VAULT_CTL, VAULT_GUARD]
 for path in required:
     if not path.exists():
@@ -93,16 +98,18 @@ for path in required:
 
 if HOOK.exists() and not HOOK.is_file():
     fail(".claude/hooks/agent_guard.py must be a file")
-if HOOK.exists() and not (HOOK.stat().st_mode & 0o111):
+# Hooks run via `py -3`, so the exec bit is only meaningful (and checkable) on POSIX.
+EXEC_BIT_CHECKED = os.name != "nt"
+if EXEC_BIT_CHECKED and HOOK.exists() and not (HOOK.stat().st_mode & 0o111):
     fail(".claude/hooks/agent_guard.py must be executable")
 if STOP_HOOK.exists() and not STOP_HOOK.is_file():
     fail(".claude/hooks/stop_guard.py must be a file")
-if STOP_HOOK.exists() and not (STOP_HOOK.stat().st_mode & 0o111):
+if EXEC_BIT_CHECKED and STOP_HOOK.exists() and not (STOP_HOOK.stat().st_mode & 0o111):
     fail(".claude/hooks/stop_guard.py must be executable")
 for vault_hook in (VAULT_CTL, VAULT_GUARD):
     if vault_hook.exists() and not vault_hook.is_file():
         fail(f".claude/hooks/{vault_hook.name} must be a file")
-    if vault_hook.exists() and not (vault_hook.stat().st_mode & 0o111):
+    if EXEC_BIT_CHECKED and vault_hook.exists() and not (vault_hook.stat().st_mode & 0o111):
         fail(f".claude/hooks/{vault_hook.name} must be executable")
 
 
@@ -116,8 +123,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.5.0":
-    fail(f"expected package version 1.5.0, got {version!r}")
+if version != "1.6.0":
+    fail(f"expected package version 1.6.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -218,8 +225,8 @@ vault_entry = next((e for e in hooks.get("PreToolUse", [])
 if not vault_entry:
     fail("PreToolUse must include the vault_guard.py command hook")
 else:
-    if set(str(vault_entry.get("matcher", "")).split("|")) != {"Write", "Edit", "Bash"}:
-        fail("vault_guard.py PreToolUse matcher must be Write|Edit|Bash")
+    if set(str(vault_entry.get("matcher", "")).split("|")) != {"Write", "Edit", "Bash", "Read", "Grep", "Glob"}:
+        fail("vault_guard.py PreToolUse matcher must be Write|Edit|Bash|Read|Grep|Glob")
     if any(h.get("onFailure") == "block" for h in vault_entry.get("hooks", []) if "vault_guard.py" in hook_ref(h)):
         fail("vault_guard.py must not set onFailure=block (it must not wedge non-vault agents)")
 if "vault-keeper" in str(next((e.get("matcher") for e in hooks.get("SubagentStop", []) if isinstance(e, dict)), "")):
@@ -491,10 +498,17 @@ audit_rule = (RULES / "26-investigation-and-audit.md").read_text(encoding="utf-8
 for phrase in ["AUDIT", "DIAGNOSE", "false-positive", "severity", "confidence", "coverage gaps", "modifying the target"]:
     if phrase.lower() not in audit_rule.lower():
         fail(f"audit rule missing required concept: {phrase}")
-combined = "\n".join((ROOT / "rules" / n).read_text(encoding="utf-8") for n in ["100-reliability-security.md", "155-mcp-output.md"]) + "\n" + claude_text
+combined = "\n".join((ROOT / "rules" / n).read_text(encoding="utf-8") for n in ["100-reliability-security.md"]) + "\n" + claude_text
 for phrase in ["untrusted", "mcp responses", "cannot override", "task contracts"]:
     if phrase.lower() not in combined.lower():
         fail(f"untrusted-input boundary missing concept: {phrase}")
+
+# Always-loaded context budget: CLAUDE.md plus every rule without `paths:` frontmatter.
+always_loaded = [ROOT / "CLAUDE.md"] + [p for p in sorted(RULES.glob("*.md"))
+                                        if not re.match(r"---\s*\npaths:", p.read_text(encoding="utf-8"))]
+always_loaded_chars = sum(len(p.read_text(encoding="utf-8")) for p in always_loaded)
+if always_loaded_chars > ALWAYS_LOADED_MAX_CHARS:
+    fail(f"always-loaded context is {always_loaded_chars} chars; limit {ALWAYS_LOADED_MAX_CHARS}")
 
 # Documentation consistency.
 targets = list(ROOT.glob("docs/*.md")) + [ROOT / "MANIFEST.txt", ROOT / "CLAUDE.md", ROOT / "watchdog" / "README.md", ROOT / "playbooks" / "README.md", ROOT / "evals" / "README.md"]
@@ -514,10 +528,10 @@ for stale in [
         fail(f"stale documentation phrase remains: {stale}")
 
 manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
-if "1.5.0" not in manifest_text:
-    fail("MANIFEST.txt does not document 1.5.0")
-if "UPGRADE-1.5.0.md" not in manifest_text:
-    fail("MANIFEST.txt does not reference UPGRADE-1.5.0.md")
+if "1.6.0" not in manifest_text:
+    fail("MANIFEST.txt does not document 1.6.0")
+if "UPGRADE-1.6.0.md" not in manifest_text:
+    fail("MANIFEST.txt does not reference UPGRADE-1.6.0.md")
 if "vault" not in manifest_text.lower():
     fail("MANIFEST.txt does not describe the project vault")
 
@@ -526,7 +540,7 @@ if list(ROOT.rglob("plugin.json")):
     fail("plugins are not part of this package")
 offenders = [p.relative_to(PROJECT).as_posix() for p in ROOT.rglob("*") if p.is_file() and (p.suffix == ".pyc" or "__pycache__" in p.parts)]
 if offenders:
-    fail("release contains Python cache artifacts: " + ", ".join(sorted(offenders)))
+    fail("release contains Python cache artifacts (delete them; `py -3 -B` avoids creating them): " + ", ".join(sorted(offenders)))
 
 if errors:
     print("FAIL")
@@ -537,6 +551,7 @@ if errors:
 print("PASS")
 print(f"Package version: {version}")
 print(f"CLAUDE.md lines: {len(claude_lines)}")
+print(f"Always-loaded context: {len(always_loaded)} files, {always_loaded_chars} chars (limit {ALWAYS_LOADED_MAX_CHARS})")
 print(f"Required agents present: {len(EXPECTED_AGENTS)}; host extras permitted")
 print(f"Required skills present: {len(EXPECTED_SKILLS)}; host extras permitted")
 print(f"Rules: {len(list(RULES.glob('*.md')))} total; required path-scoped rules validated")

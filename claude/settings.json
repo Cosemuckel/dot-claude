@@ -62,7 +62,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|Bash",
+        "matcher": "Write|Edit|Bash|Read|Grep|Glob",
         "hooks": [
           {
             "type": "command",

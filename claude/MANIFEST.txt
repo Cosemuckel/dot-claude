@@ -1,16 +1,17 @@
 Claude Orchestration Kit — package manifest
-Package version: 1.5.0
+Package version: 1.6.0
 
 Primary entrypoint: agents/orchestrator.md
 Universal contract: CLAUDE.md
 Topic rules: rules/*.md
 Agents: agents/*.md (orchestrator + stage leads + optional leaf workers)
 Skills: skills/*/SKILL.md
-Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
-Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite)
+Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
+Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/migrations/baseline-*.json (release hashes)
 Settings: settings.json
 Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic); launched with `py -3`
 Vault hooks (1.5.0): hooks/vault_ctl.py (deterministic vault controller; SessionStart + UserPromptSubmit entry points) + hooks/vault_guard.py (PreToolUse confinement for vault-keeper); launched with `py -3`
+Installer/upgrader (1.6.0): tools/kit_upgrade.py (`--check|--apply`; stdlib; backup outside the project, rollback, conflict patches, settings merge).
 Vault agent: agents/vault-keeper.md (Haiku leaf, called only by orchestrator) + skills/vault-protocol/SKILL.md + rules/28-project-vault.md
 MCP: inline-scoped Context7 + major-pinned Playwright; optional Serena documented only
 Plugins: none
@@ -19,6 +20,11 @@ Project vault (1.5.0):
 - `project-vault/` is an Obsidian-compatible git worktree of branch `obsidian`; the user's branch, index, and HEAD are never touched.
 - `vault-keeper` only writes markdown; hooks/vault_ctl.py does all git, bootstrap, and change detection. CLAUDE_VAULT_DISABLE=1 disables it.
 - vault-keeper calls carry a `VAULT OP:` header, are exempt from the descendant budget, and are capped at 8 per prompt.
+- vault_ctl `new --kind task|issue` allocates ids and creates notes under a live-owner lock; no-git change detection uses a content manifest; vault_guard also confines Read/Grep/Glob.
+
+Vault v2 (1.6.0): optional depends_on/priority, `queued` status, `vault_ctl.py queue`, events/events.jsonl, `.vault-schema` (lazy 1 -> 2 migration).
+
+Context diet (1.6.0): general rules are merged into rules/00-core.md; 110-documentation and 120-dependencies are path-scoped; always-loaded context (CLAUDE.md + unscoped rules) is capped at 12,000 chars by structural_check.
 
 Current model policy (1.4.2, unchanged in 1.5.0):
 - Only `claude-sonnet-5-5` and `claude-haiku-5-5` are permitted; all other model IDs and fallback paths are forbidden.
@@ -73,7 +79,7 @@ Cost controls:
 - Explicit model, effort, and max-turn settings
 - MCP output ceiling
 - Bash dump-guard hook
-- Task-contract/handoff rules
+- Handoff and task-contract guidance (rules/00-core.md, skills/handoff-protocol)
 - Cost-focused evaluation scenarios
 - Haiku 5.5 used for bounded side work
 

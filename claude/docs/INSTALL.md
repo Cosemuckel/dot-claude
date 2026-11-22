@@ -1,11 +1,20 @@
 # Installation
 
-Package version: `1.5.0`
+Package version: `1.6.0`
 
-Install the package into the repository root so the project-scoped `.claude/` directory is present. Do not blindly
-overwrite an existing `.claude/` tree: back it up first and merge package-owned files with project-owned settings,
-agents, rules, skills, and hooks. The package does not require a project `.mcp.json`; its bundled MCP definitions are
-inline in the owning agent files.
+Install or upgrade with the bundled tool, run from the target project root (stdlib Python 3; `<kit>` is the package
+directory, e.g. `claude/` in this repository):
+
+```bash
+py -3 <kit>/tools/kit_upgrade.py --check   # print the plan, change nothing
+py -3 <kit>/tools/kit_upgrade.py --apply   # back up outside the project, apply, roll back on failure
+```
+
+Exit codes: 0 ok, 1 error (rolled back), 2 conflicts. Files you modified are kept and a patch is written to
+`.claude/upgrade-conflicts/`; `settings.json` is merged by key; files the kit does not ship and `project-vault/` are not
+touched. Start a NEW Claude Code session afterwards (a running session keeps the old configuration). See
+[`UPGRADE-1.6.0.md`](UPGRADE-1.6.0.md). The package does not require a project `.mcp.json`; its bundled MCP definitions
+are inline in the owning agent files.
 
 The project settings select `orchestrator` as the default agent. Start normally:
 
@@ -95,17 +104,18 @@ The three new hook entries (`SessionStart`, `UserPromptSubmit`, and the `vault_g
 
 ## Control-plane verification
 
-Run both package checks after changing orchestration, permissions, hooks, or evaluation files:
+Run the package checks after changing orchestration, permissions, hooks, or evaluation files:
 
 ```bash
 python .claude/evals/structural_check.py
 python .claude/evals/runtime_contracts.py
+python .claude/evals/kit_upgrade_check.py
 ```
 
 The first check validates static package structure.
 
 The second runs deterministic control-plane contract scenarios for permissions, routing, watchdog
-configuration, budget arithmetic, MCP scope, documentation consistency, and release hygiene.
+configuration, budget arithmetic, MCP scope, documentation consistency, and release hygiene. The third tests `tools/kit_upgrade.py` in temporary directories.
 
 The deterministic Agent guard can be regression-tested offline, but these checks do not replace live Claude Code trace
 testing in the target environment.

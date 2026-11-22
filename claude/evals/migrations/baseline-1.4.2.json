@@ -1,0 +1,186 @@
+{
+ "kit_version": "1.4.2",
+ "vault_schema_version": null,
+ "files": {
+  "CLAUDE.md": "0cc0deaf1c15a64a417fd3806b9ee500c8f716bb1295460307d1c70981016fb6",
+  "MANIFEST.txt": "242b479b86392e60fb8a733b8b7abf876afa09c90e053054e25c302aa9adaf12",
+  "VERSION": "b99b4c7cdf236f59bc9f65d963deaecae3b16a7dad87939cacb9057f7664daee",
+  "agents/audit-lead.md": "fcaab01099e0b010fc277a62195773a4c5fdaa5fb389588ae6b37ba12887849b",
+  "agents/audit-worker.md": "f51a5812b0c4e29d40f37dd362df8d09d393986384ceed913423c8a924ce6e7f",
+  "agents/implementation-lead.md": "aad51ee084597dd9225f8b8400f2f7803001831b4506646cd07b5b5a41cff7f2",
+  "agents/implementation-worker.md": "92a66b31ef590503678f7514ca4a078001b4dc7041f35dce1311ae121f87eee3",
+  "agents/micro-reader.md": "3a6454a1746e663a78deca7f4f9b2bab9b3231678f372a5775defa08e0ddb66a",
+  "agents/orchestrator.md": "30c4242bdc565da2ccaa6531aefea175b885afdf53db29b6ce10360d194cf840",
+  "agents/plan-worker.md": "a5e07e64969d46f241e32ed818e09759bce5221513a8bea1211c834d38bddc91",
+  "agents/planning-lead.md": "a0b7e4d4a3b3e458d74660e09a7ef096121150a4d5a820a0c7d120916de38d9e",
+  "agents/research-lead.md": "2d92dc961ff0f86fb2dc3a4174da34438345829d8af411e7c177052b7088d19a",
+  "agents/research-worker.md": "7ddafbc47b0489567e6c9b4ac3d91aebfd597453b1d83dffd72b6574bbecfee4",
+  "agents/test-runner.md": "7e6c1d06c7684043be1718baf04127bcf843fab09bb1d21f28d0a55215a3dc74",
+  "agents/testing-lead.md": "e3048edd66924720a58f12787e8aa80b423519cee3c6b7b86e1ed4cc0330aafb",
+  "docs/AUDITING.md": "dc5fc4c230dcb523f120d6eea6c8394f917d27dfe7adedf16deaf8108692c73e",
+  "docs/COST-CONTROL.md": "476a3de20b6e15b33b656410beeccffbe34cef40af43cece86cfaba71829b295",
+  "docs/DESIGN.md": "194eceb19407b2b4bb39f0a86c0c154f1589f51438d744fcce94b99c74f54060",
+  "docs/INSTALL.md": "0d36fa9e5ccfd67477d33d3b03531dc83d655cc54bac0d9bc869bb1e9184f42e",
+  "docs/MCP.md": "52b154fb4e06fc26374124906a11ceadcb79cebae8354156605a6a2de155db2b",
+  "docs/MODEL-AND-CONTEXT.md": "279988d27eea15bd952f8b047c459a1bf1eefdbaed7c80d8d4d9ef62e14feb0c",
+  "docs/UPGRADE-1.4.0.md": "34c122a1330597e47190750486d52155e79cdaef1aafc1551dea96d5e7f66077",
+  "docs/UPGRADE-1.4.1.md": "6872b888fde768d6ba5104a2b1f73ab731a59bd7b3eb00b87e722d8c9bc834d8",
+  "docs/UPGRADE-1.4.2.md": "f84effdf91d0ce551e3571be44b5475d90ad82a925e6501e562409e36fd04c2c",
+  "evals/README.md": "117c36e9a3c69210b65a2fc28f8b90a90b6567bdd3c6ffee14e1282295cffdd2",
+  "evals/requirements.txt": "b4603b9468ade4d639d2c6f73b89d50e1fa5d227c73ab15be0382cca478513e6",
+  "evals/runtime_contracts.py": "6a14c389115a7c566c7c118930d2c8498938e3c679aa6e64c44b451089bc3625",
+  "evals/structural_check.py": "4dfdc35966f4df7e8c4164eeb664d84c03378625e98ae06aab66c5d885ab0c39",
+  "hooks/agent_guard.py": "f8109f6cef3cce03f4491bf21fd66341eb213f0c9c5b9300fe2c34d6b30781f7",
+  "hooks/stop_guard.py": "9ec005df61ef915e6d857414e1fa04c70436b10003d6098fbe3d0287c630c061",
+  "playbooks/README.md": "f00d84a1148bf3a0e243d8b59064468567869135b77859f70d97dc84d8b1b1f2",
+  "playbooks/audit-review.md": "3ab205fcc5aa686f9da567d54d13a39494269e88244911b6a8aadeaaa6674c1d",
+  "playbooks/bug-fix.md": "8661552a7ea3e57aa32b4b9a225a5038c1261842048b8374e1a7e747149b472a",
+  "playbooks/feature-development.md": "9a14b78e5cbed5a6d5b082f6af9c1fa130ba9a075be97a83d784c43a36bf5fc3",
+  "playbooks/refactor-review.md": "131d54ed9b361d8452f05212ef00c83f9b60821d9c07cb3d42aaa83c2761a07f",
+  "rules/00-output-discipline.md": "bb7f06fb0139c525a662672110ce83c6fdc1113f657477eac8c8ae15d6fb0e6d",
+  "rules/10-context-isolation.md": "7f6cfbc18568ea3544be1eb76ed51fea36fb2ab86085b6ae5b2fe8f109f02c10",
+  "rules/100-reliability-security.md": "272c08d4b9ec33cd6ff26f11fa6f90f050b01314a0bdd4c24c7c3ff7655bdc35",
+  "rules/110-documentation.md": "d7d92c784f7a3f5603e5bb4de9165008a21aa75bfaacfc842bfbf90aefbc0666",
+  "rules/120-dependencies.md": "e7b72de07d5fe07cf8422c91d9210e8e3f38c490ca2dbb0061c01da758b215a1",
+  "rules/130-performance.md": "57c41f34b53afd4bb177551f6353d3bb864b38a08c4a90d3e47ce4b73859ac68",
+  "rules/135-code-intelligence.md": "9f5c35020906ed5693e59ec8698401f0ad73f242d0e421e895581d4e87aeff66",
+  "rules/140-testing.md": "6350ff581fb467569bff91b54ad744b5eba4cd7003d2c4a93a38c8695521e55c",
+  "rules/145-cost-discipline.md": "75e6eb8ba0da8431031fc7f19b3907dd2a495b8c280bbf2f396b4985a7797f72",
+  "rules/15-context-lifecycle.md": "b65f1bcfe7cde612059b95d3b8effb625ecdafd613083cafddf8f2d5d0e0d481",
+  "rules/150-git.md": "7c21fde41a2143d5d84c693d441275ef8e43ea9aefaf3855e676e94a144b3945",
+  "rules/155-mcp-output.md": "998d356f7a696c565abc1eb08787de8a7b7c2d84e9b8d13d2918ee444e36c5f5",
+  "rules/160-environment.md": "d69f16319e41ce0893ddd7e1b1ded6cf5e783d2c5a4c08315947d098517fcf5c",
+  "rules/170-ui-ux.md": "e1c9b47ced71a3b3f4915448999395f0e69d52262e50605f62c2382bfdfad744",
+  "rules/18-task-sizing-and-delegation.md": "ff4b5608d7f7decc2132128e17211ddf62eb30296c2cbac0f2427099bc60edfe",
+  "rules/180-api.md": "7ac324f5e3b91babd1be1aa2f2c6fe3a1c2abde468a82c88486c50586af60035",
+  "rules/190-data.md": "4c1f08b7d608bf9ae462fb3ee4ad6c20a517364b6439cdfdc435fa82152e4fe9",
+  "rules/20-handoff-protocol.md": "368d1ca919b0fa69184d73e4eb38683a72768e9cbd4f96675ef1040fc3909c3d",
+  "rules/200-observability.md": "0504c3b20c255eb75ec30c5f9c626c4c8fbfe41592a122290a0ea7cb95350b7c",
+  "rules/210-comments-and-naming.md": "f32acabfcf771c3ff9cdf82d566e36c80aff2aedc224f83454c35d7fae323c42",
+  "rules/220-refactoring.md": "268fabf41e5821ae225e0c01e0e270b94d6194279176b7ea7f0e041ac011698b",
+  "rules/230-generated-code.md": "92fc1eda427ba83296e98c8f5e22f5af2ba98494766918ffa9b4848287918ba8",
+  "rules/240-decision-quality.md": "79d061d290827a66e23841538b06f2e95482a2dd038fc9e940f7a93b3225af12",
+  "rules/25-task-contract.md": "cf357af05d51fd8b1782297a2f4e281a973555dc4faf723db6e19ba6358d0310",
+  "rules/250-user-preferences.md": "4b574e9de1981a59d8b29f9aeec1a4cea327669359bb5fe95f69e3d8bbbc16f8",
+  "rules/26-investigation-and-audit.md": "30f685bdcf52d8fa4a14567b37b10e86ff4dd19d0b50224363c296da3e1baf22",
+  "rules/30-stage-boundaries.md": "117c18fc877bfb729d1753250663e8071e5b4038d8d37effa842833272e2ba3c",
+  "rules/40-verification.md": "91f3a11d7b88ccd9569cc5ef2997866ec62304a9f75226c2b68659b20a2dce89",
+  "rules/45-playbooks.md": "a6cb2c41e4e81ad9f6a9d04a2d4f7301761c6c552665bda0247a609c85a1855b",
+  "rules/50-communication.md": "2b1f4371a19a4b9e8a70a8b6c545da1963a06aba95f0511ff28707307a5f9095",
+  "rules/60-questions.md": "e3376e8c060ce2253b970d304724303f0fe072eb71bce44d066dc3243a7b22df",
+  "rules/70-code-style.md": "c9bcf67844e0204a7eff542595f05e6b780b17187f114a2ae3dbd9366c3a052b",
+  "rules/80-design.md": "c8d216d1e497685406158be5a90e00dcba2c6218c490bd66acae5c20aed15ddc",
+  "rules/90-architecture.md": "201939535d3900ce1e876ed00c1ce8a756cff3709cda03c5ae69afcf52cf8373",
+  "skills/audit-protocol/SKILL.md": "564b817185b3d2911cfc7b7356317ec5c6036d3261322cc4389a52334eac01c8",
+  "skills/context-engineering/SKILL.md": "ddf12429da0a9ca56dcb6ff7b5a39f31437049a1d88da9063e54d3bd0aea928c",
+  "skills/cost-control/SKILL.md": "d0228415a1a90f6ce4891c7eb4bb4de273c3a46c865c22450904918c347b169c",
+  "skills/handoff-protocol/SKILL.md": "e8ef7ef123faf70e6a23d2741905f8d79e74b1fe3002314d350d77bec5fcd614",
+  "skills/implementation-protocol/SKILL.md": "b31335fe872f75ffc837ad325c72998253b1491d3dd7c3c76ac3425c5acc3623",
+  "skills/mcp-evaluation/SKILL.md": "f576c9e315c2659feacffef9a708f70c4dfe50524cb1151ee30b751499572c6e",
+  "skills/planning-protocol/SKILL.md": "3285411581196c934a8af80c13ed7a2d384eb66250d35c65ccda8f2a60f294fa",
+  "skills/prompt-engineering/SKILL.md": "53b06b46f86454fa1e8ee9a0cbe70e6712e226348d178415078cf461dda0bfb5",
+  "skills/research-protocol/SKILL.md": "43d8f651938552e852555408c6e7ca761bc000d74ee25092a8b564baadfb9adf",
+  "skills/skill-authoring/SKILL.md": "12bbe8099bdbd556efb81192b560ef19dd85b0ef5b11ad1fbebbb11880a3b5f9",
+  "skills/verification-protocol/SKILL.md": "c309ab78b1bc3c02bfaf0b3932c8f3fb608cd4a822cddc9b5a6e9902d9448f33",
+  "watchdog/README.md": "802650175f0fa50dac11dd6dc53d568d849520496be32a8a8ef8744f8796276b"
+ },
+ "settings": {
+  "env": {
+   "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2",
+   "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "8",
+   "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0",
+   "MAX_MCP_OUTPUT_TOKENS": "12000"
+  },
+  "permissions": {
+   "deny": [
+    "Agent(Explore)",
+    "Agent(Plan)",
+    "Agent(general-purpose)"
+   ]
+  },
+  "hooks": {
+   "PreToolUse": [
+    {
+     "matcher": "Agent",
+     "hooks": [
+      {
+       "type": "command",
+       "command": "py",
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"
+       ],
+       "timeout": 5,
+       "onFailure": "block"
+      },
+      {
+       "type": "prompt",
+       "model": "claude-haiku-5-5",
+       "timeout": 15,
+       "continueOnBlock": true,
+       "prompt": "You are the semantic orchestration watchdog. A deterministic command hook has already enforced the parent\u2192child graph, named subagent, task-class consistency, and global descendant budget. Inspect the proposed Agent call only for proportionality and task-contract quality.\n\nCheck:\n- TRIVIAL avoids research, planning, playbooks, and unnecessary fan-out.\n- SMALL uses research/planning only for a named blocking fact and does not create avoidable fan-out.\n- MODERATE/COMPLEX delegation has a concrete context-isolation, independent-work, or fresh-verification reason.\n- Research calls state the uncertainty resolved and downstream decision affected.\n- Parallel calls have no shared-write or ordering dependency.\n- `purpose` is concrete rather than decorative.\n\nDo not re-litigate the deterministic graph or budget gate. Do not block a valid technical strategy merely because another strategy is possible.\nReturn JSON only:\n{\"ok\":true}\nor\n{\"ok\":false,\"reason\":\"one concise corrective instruction\"}\n\nHook input:\n$ARGUMENTS"
+      }
+     ]
+    },
+    {
+     "matcher": "Bash",
+     "hooks": [
+      {
+       "type": "prompt",
+       "model": "claude-haiku-5-5",
+       "timeout": 12,
+       "continueOnBlock": true,
+       "prompt": "You are a cost-control watchdog for Bash commands.\nInspect only the proposed command. Block it only when it is an obvious high-volume context dump whose output is unlikely to be necessary in full.\n\nBlock examples:\n- printing an entire large file when a targeted read/search would answer the question;\n- recursively dumping a repository;\n- unbounded grep/find output for a narrow fact;\n- dumping a huge log or diff into the model.\n\nAllow normal build, test, lint, formatting, and deployment commands even when their output may be large.\nDo not second-guess legitimate commands.\nReturn JSON only:\n{\"ok\":true}\nor\n{\"ok\":false,\"reason\":\"Use a focused command or redirect/filter the output; one concise alternative.\"}\n\nHook input:\n$ARGUMENTS"
+      }
+     ]
+    }
+   ],
+   "SubagentStop": [
+    {
+     "matcher": "audit-lead|audit-worker|research-lead|planning-lead|implementation-lead|testing-lead|micro-reader|research-worker|plan-worker|implementation-worker|test-runner",
+     "hooks": [
+      {
+       "type": "prompt",
+       "model": "claude-haiku-5-5",
+       "timeout": 15,
+       "continueOnBlock": false,
+       "prompt": "You are a conservative completion-contract watchdog.\nInspect this subagent completion event only for clear process violations.\n\nIf `stop_hook_active` is true, do not repeat a previously satisfied correction unless new evidence shows a violation.\n\nCheck:\n- The agent stayed within its stage role and capability boundary.\n- A leaf worker did not claim to delegate.\n- Research did not implement.\n- Planning did not implement.\n- Audit/diagnosis did not modify the target and reported concrete evidence.\n- Testing did not modify implementation source or tests and returned a real check status.\n- The result does not claim completion without the verification evidence its role requires.\n- The handoff is compact and contains the evidence/metadata needed by the caller.\n\nThis hook is a semantic completion review, not independent execution of tests. Independent testing remains the responsibility of `testing-lead`.\nAllow valid technical choices even when you would choose differently.\nIf valid, return {\"ok\":true}.\nIf invalid, return {\"ok\":false,\"reason\":\"one concise corrective instruction\"}.\n\nHook input:\n$ARGUMENTS"
+      }
+     ]
+    }
+   ],
+   "Stop": [
+    {
+     "hooks": [
+      {
+       "type": "command",
+       "command": "py",
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop_guard.py"
+       ],
+       "timeout": 5
+      }
+     ]
+    }
+   ],
+   "SessionEnd": [
+    {
+     "hooks": [
+      {
+       "type": "command",
+       "command": "py",
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"
+       ],
+       "timeout": 5
+      }
+     ]
+    }
+   ]
+  },
+  "agent": "orchestrator",
+  "model": "claude-sonnet-5-5"
+ }
+}

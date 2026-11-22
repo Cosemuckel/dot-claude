@@ -15,7 +15,15 @@ constraints, blockers, or verification needed by the next stage.
 
 Never paste raw logs, file dumps, search transcripts, rejected hypotheses, or broad recommendations.
 
-Use `.claude/rules/20-handoff-protocol.md` for stage formats and `.claude/rules/25-task-contract.md` for task-contract fields.
+Stage packet formats: `.claude/rules/30-stage-boundaries.md`. Every delegation states the exact task, required
+output, constraints, and what not to return.
+
+## Task contract
+
+For non-trivial delegated work use only the relevant fields; never fill one with invented detail: objective,
+context, scope, constraints, starting state, target state, allowed actions, forbidden actions, done-when, stop
+conditions, and handoff (failed approaches and blockers). Prefer positive instructions ("inspect X", "return Y");
+use prohibitions only for hard boundaries.
 
 ## Prior failures and blockers
 

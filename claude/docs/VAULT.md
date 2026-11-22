@@ -8,9 +8,10 @@ tasks Claude works on, shows progress as a tree, and lets you steer Claude by ed
 
 - The vault is a `git worktree` of a dedicated branch named `obsidian`. Your branch, index, and HEAD are never touched.
   `/project-vault/` is added to the repository-local `.git/info/exclude`; no tracked file is edited.
-- Not a git repository (or no commits yet): the vault becomes its own small nested repository on branch `obsidian`.
-- git not installed: a plain folder with seed files. Changes are detected by file modification time against a
-  `.vault-synced` marker, and there is no history.
+- Not a git repository (or no commits yet): the vault becomes its own small nested repository on branch `obsidian`
+  (excluded from a host repository via `.git/info/exclude` when there is one).
+- git not installed: a plain folder with seed files. Changes (including deletions) are detected by content hash against a
+  `.vault-manifest.json` written at each sync; a missing or corrupt manifest reads as dirty. There is no history.
 - `CLAUDE_VAULT_DISABLE=1` in the environment turns the feature off completely (hooks report `VAULT: disabled`).
 
 ## Using it
@@ -27,8 +28,24 @@ tasks Claude works on, shows progress as a tree, and lets you steer Claude by ed
 
 Note layout: `issues/I-0001-slug.md` and `tasks/T-0001-slug.md` with single-line frontmatter (`type`, `id`, `title`,
 `status`, `parents`, `related`, `created`, `started`, `finished`, `branch`, `source`) and the sections `## Problem`,
-`## Plan`, `## Children`, `## User`, `## Log`. Statuses: `new`, `planned`, `in-progress`, `paused`,
-`awaiting-feedback`, `blocked`, `done`, `dropped`. `done` is only set after verification reports PASS.
+`## Plan`, `## Children`, `## User`, `## Log`. Statuses: `new`, `planned`, `queued`, `in-progress`, `paused`,
+`awaiting-feedback`, `blocked`, `done`, `dropped`. `done` is only set after verification reports PASS. Several items
+may be `in-progress` at once; nothing is paused automatically.
+
+## Queue, events, schema 2
+
+- Optional note fields: `depends_on: ["T-0001"]` (hard prerequisites), `priority` (`low|normal|high|urgent`),
+  `milestone`, `write_scope: ["src/a"]` (path prefixes). `parents` is hierarchy; `related` never blocks.
+- `py -3 .claude/hooks/vault_ctl.py queue` derives, for `queued` notes, `ready`, `waiting-dependency` (prerequisite not
+  `done`, missing, or in a cycle), or `waiting-conflict` (write scope overlaps an in-progress or earlier-ready note;
+  an empty scope runs serially). Nothing is stored. `queue --write-view` regenerates the Mermaid dependency graph and
+  queue list between the markers in `views/queue.md`; text outside the markers is yours.
+- `events/events.jsonl` is an append-only log (`id, ts, entity, type, actor, from, to, summary`), written by `new` and
+  `log-event`.
+- `.vault-schema` holds `2`. A 1.5.0 vault is upgraded once, at the next session start, by adding that marker and the
+  `events/` and `views/` folders (commit `claude(migrate): vault schema 2`); the upgrade waits while you have
+  uncommitted vault edits. Existing notes stay valid, since every new field is optional.
+- Not built yet: batches as notes, leases and heartbeats, a milestone timeline view, JSON graph export, JSON schemas.
 
 ## Do not enable an Obsidian Git auto-commit plugin
 
@@ -55,4 +72,4 @@ If you delete the `project-vault` folder, the next session re-creates it from th
 SessionStart and UserPromptSubmit add a `VAULT:` line to Claude's context: `clean`, `dirty (n files: ...)`,
 `disabled`, or `unavailable (<reason>)`. Hooks never block a session; failures show up as `unavailable`.
 
-Manual use (from the project root): `py -3 .claude/hooks/vault_ctl.py status|diff|log|open|ensure`.
+Manual use (from the project root): `py -3 .claude/hooks/vault_ctl.py status|diff|log|open|ensure|queue`.

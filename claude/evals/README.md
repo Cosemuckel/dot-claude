@@ -34,11 +34,12 @@ The static check verifies package structure and declared policy. `runtime_contra
 control-plane suite that exercises the package's own permission, routing, watchdog, budget, MCP-scope,
 documentation, and release-hygiene contracts without requiring a live Claude Code session.
 
-Run both checks:
+Run the checks:
 
 ```bash
 python .claude/evals/structural_check.py
 python .claude/evals/runtime_contracts.py
+python .claude/evals/kit_upgrade_check.py
 ```
 
 The deterministic suite is not a substitute for live Claude Code trace testing. Live verification remains
@@ -126,6 +127,11 @@ state lifecycle, MCP routing, audit/testing boundaries, playbook routing, untrus
 hygiene. Live Claude Code trace testing remains environment-dependent.
 
 
+## 1.6.0 upgrader and context size
+
+`kit_upgrade_check.py` tests `tools/kit_upgrade.py` offline in temporary directories. `structural_check.py` asserts that
+always-loaded context (CLAUDE.md + unscoped rules) stays within 12,000 chars.
+
 ## 1.5.0 project-vault focus
 
 The offline suite exercises `vault_ctl.py` in temporary directories only (fresh repo, idempotent ensure, user-edit
@@ -140,7 +146,7 @@ Behaviours that cannot be tested offline and need a live Claude Code session:
 3. Editing a note or adding an Inbox bullet in Obsidian triggers `Vault changes found; launching vault-keeper to organize.`
    on the next prompt, files the bullet, and commits `user: edits in ...` before the Claude organize commit.
 4. Editing an existing note's Plan yields `PLAN-CHANGED`, status `planned`, and the new plan is used before work starts.
-5. A new prompt that interrupts unfinished work pauses the old item; `continue: <ID>` resumes it.
+5. A new prompt that interrupts unfinished work leaves the old item as is (nothing is paused automatically); a `paused` item is resumed by naming its ID.
 6. A task fixing two issues appears under both parents in the Overview tracker.
 7. `done` only appears after a testing PASS; FAIL/INCONCLUSIVE leaves `blocked` or `in-progress` with a Log line.
 8. A real `vault-keeper` Write outside `project-vault/` or a Bash command other than `vault_ctl.py` is blocked.
