@@ -194,10 +194,13 @@ def merge_hooks(live, new, base, rep):
     for event in list(new) + [e for e in base if e not in new]:
         new_groups, base_groups = new.get(event, []), base.get(event, [])
         if event not in merged:
+            if event not in new:
+                continue  # kit dropped this event and the live settings already lack it
             merged[event] = copy.deepcopy(new_groups)
             rep["added"].append(f"hooks.{event}")
             continue
         groups = merged[event]
+        removed_before = len(rep["removed"])
         matchers = []
         for group in list(new_groups) + list(base_groups):
             if group.get("matcher") not in matchers:
@@ -236,6 +239,8 @@ def merge_hooks(live, new, base, rep):
                         rep["removed"].append(_label(event, matcher, key))
             if not live_hooks:
                 groups.remove(live_group)
+        if not groups and len(rep["removed"]) > removed_before:
+            del merged[event]  # emptied by removing kit hooks; a list the user left empty is not touched
     return merged
 
 
@@ -537,8 +542,19 @@ class Transaction:
         self.journal.append({"op": "delete", "path": rel})
         self._flush_journal()
         force_unlink(path)
+        self._prune_empty_parents(path.parent)
         if FAULT_HOOK is not None:
             FAULT_HOOK(len(self.journal))
+
+    def _prune_empty_parents(self, directory):
+        """Remove directories the delete just emptied, never a top-level kit folder (agents/, skills/, ...) and
+        never a directory that still holds anything. Rollback recreates them via the delete journal entry."""
+        while directory != self.claude and directory.parent != self.claude:
+            try:
+                directory.rmdir()
+            except OSError:  # not empty (user files kept) or otherwise in use: leave it
+                return
+            directory = directory.parent
 
     def rollback(self):
         """Undo journaled ops newest-first. Each op is idempotent: a journal entry is written before its effect, so

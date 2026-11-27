@@ -498,8 +498,10 @@ def main():
                       "vault" not in json.dumps(settings["hooks"]) and not any("vault" in e for e in settings["permissions"]["allow"])
                       and any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"]["PreToolUse"])
                       and "Bash(py -3 *roadmap_check.py *)" in settings["permissions"]["allow"]
-                      and not settings["hooks"].get("SessionStart") and not settings["hooks"].get("UserPromptSubmit"),
+                      and "SessionStart" not in settings["hooks"] and "UserPromptSubmit" not in settings["hooks"],
                       json.dumps(settings["hooks"])[:300])
+                check(f"{label}: emptied skills/vault-protocol directory removed, skills/ kept",
+                      not (claude / "skills" / "vault-protocol").exists() and (claude / "skills").is_dir())
                 ledger = json.loads((claude / ".kit-state.json").read_text())
                 check(f"{label}: roadmap tooling installed, ledger is 1.12.0 without a vault schema field",
                       all((claude / r).is_file() for r in ("hooks/roadmap_guard.py", "tools/roadmap_check.py",
@@ -510,6 +512,17 @@ def main():
                 snap = tree(p)
                 code2, _, _ = run(p, "--apply")
                 check(f"{label}: second apply changes nothing", code2 == code and tree(p) == snap)
+
+            # a user file inside a retired skill directory keeps that directory
+            p = tmp / "p1110-userfile"
+            p.mkdir()
+            install_1110(p, False)
+            user_note = p / ".claude" / "skills" / "vault-protocol" / "my-notes.md"
+            user_note.write_text("mine\n")
+            code, out, _ = run(p, "--apply")
+            check("1.11.0 user file in retired skill dir: dir and user file kept, kit file retired",
+                  code == 0 and user_note.read_text() == "mine\n"
+                  and not (p / ".claude" / "skills" / "vault-protocol" / "SKILL.md").exists(), out[-300:])
 
         # user-owned cloud.json and .cloud/ survive a content-changing upgrade of an installed kit
         nxt = tmp / "src-cloud"
