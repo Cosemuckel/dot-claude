@@ -1,4 +1,4 @@
-# Stage boundaries, handoffs, and verification
+# Stage boundaries, audit, and verification
 
 The orchestrator is an agent-only control plane with no file, search, shell, web, MCP, edit, or test tools.
 
@@ -6,18 +6,21 @@ The orchestrator is an agent-only control plane with no file, search, shell, web
   Implementation lead: implement the approved plan; do not declare final success. Testing lead: independently
   verify; do not silently fix defects. Audit lead: report evidence-backed findings; never modify the target.
   `vault-keeper`: leaf writing only `project-vault/` notes.
-- Leads may delegate large workloads to leaf specialists, which never delegate. Narrow file analysis goes to a
-  narrow worker.
+- Leads work directly by default. Leaf workers (which never delegate) are optional and used only for isolation or
+  parallelism. Handoffs are compact state packets (`handoff-protocol` skill).
 
-## Handoffs
+## Audit and diagnosis
 
-State the task, required output, constraints, and what not to return; pass paths, facts, blockers, and open
-decisions, never transcripts (`handoff-protocol` skill).
+`AUDIT` and `DIAGNOSE` are report-only intents, not unfinished implementation. Never end by modifying the target,
+even when a defect is found; `audit-lead` and `audit-worker` have no write access (`audit-worker` no shell). If
+evidence needs a mutating or privileged command, stop and report the missing capability.
 
-- Research to planning: facts, evidence locations, constraints, uncertainty.
-- Planning to implementation: one approach, files, ordered steps, invariants, verification criteria, risks.
-- Implementation to testing: files changed, behavior change, checks done, blockers and deviations.
-- Testing to orchestrator: PASS, FAIL, or INCONCLUSIVE; checks run; the evidence for the status.
+- Audit: what is wrong, risky, inconsistent, or unproven in a scoped system. Diagnosis: why a behavior occurs; give
+  root cause, evidence, confidence, scope, and missing evidence. A fix may be recommended, not made.
+- Report only findings that survived a false-positive check, deduplicated by root cause, with exact
+  file/line/function evidence. Scanner alerts, smells, and speculation are not findings.
+- Separate severity from confidence. State coverage gaps: "no findings" means none established in the reviewed
+  scope. Procedure: `audit-protocol` skill.
 
 ## Verification
 

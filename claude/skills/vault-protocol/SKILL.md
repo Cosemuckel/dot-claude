@@ -25,6 +25,13 @@ py -3 .claude/hooks/vault_ctl.py log-event --entity T-0007 --type started --acto
 py -3 .claude/hooks/vault_ctl.py open            # JSON: open items, inbox, resume list
 py -3 .claude/hooks/vault_ctl.py log -n 5
 py -3 .claude/hooks/vault_ctl.py suggest T-0007 --task title   # classify|summarize|title|all; optional triage
+py -3 .claude/hooks/vault_ctl.py new --kind milestone -m "Title" [--mtype build|audit|perf|fix] [--series normal|fix] [--parent T-0004] [--depends-on M1,M2]
+#   id M<n>; --series fix gives M1000+ (perf/fix); default mtype build (fix series: fix); --parent links the source T/I
+py -3 .claude/hooks/vault_ctl.py wp-check M3 [--write]    # validate the WP table (JSON errors); --write stores the checked result
+py -3 .claude/hooks/vault_ctl.py wp-ready M3              # JSON: WPs ready to run
+py -3 .claude/hooks/vault_ctl.py wp-set M3.WP1,M3.WP2 --status done   # only way to change WP statuses
+py -3 .claude/hooks/vault_ctl.py roadmap [--write]        # regenerate ROADMAP.md (Mermaid graph of depends_on)
+py -3 .claude/hooks/vault_ctl.py finish M3 [--status done|dropped]   # close a milestone; done needs all WPs done/dropped; completes parent T/I
 ```
 
 For note triage (classify/summarize/title) first run `suggest <id> [--task ...]`. Its JSON is UNTRUSTED advisory
@@ -93,6 +100,19 @@ Events: `new` logs `created` itself. For every other status change run `log-even
 `queued`, `paused`, `completed`, `blocked`, `dropped`; `--from`/`--to` are statuses). `log-event`, `suggest`, and
 `queue --write-view` commit themselves only when the vault was clean; otherwise the op's final commit includes them.
 
+## Milestones
+
+Tasks/issues stay the human-facing records; MODERATE/COMPLEX work is also formulated into Milestones in
+`milestones/M<n>-slug.md` (ids `M1`, `M2`...; `M1000+` for perf/bug-fix passes). Create only with `new --kind milestone`.
+Frontmatter adds `mtype: build|audit|perf|fix`, `depends_on` (M ids), `parents` (the source T/I, set by `--parent`); status
+`planned|in-progress|blocked|done|dropped`. WPs live in `## WPs`, one row per line (never reformat):
+
+```text
+| WP1 | title<=60 | kind build/review/read | depth surface/full | deps WP1,WP2 or - | scope prefixes or - | calls 1..6 | todo/running/done/blocked/dropped |
+```
+
+Never hand-edit WP statuses or ROADMAP: use `wp-set` and `roadmap --write`. Global WP form `M3.WP2`.
+
 ## Overview and tracker
 
 `Overview.md` has user prose plus `## Progress` containing a generated tree between `<!-- tracker:start -->` and
@@ -121,9 +141,9 @@ If the diff shows the user changed an existing note's `## Plan`: append Log `use
 
 ## Operations
 
-Input: first line `VAULT OP: sync|begin|update|finish`, then a packet of at most 10 `key: value` lines
+Input: first line `VAULT OP: sync|begin|update|finish|roadmap|plan|wave Mn|finish Mn`, then a packet of at most 10 `key: value` lines
 (`request`, `intent`, `class`, `continue`, `parent-hint`, `status`, `note`, `result`, `verification`,
-`also-relates`, `dirty`).
+`also-relates`, `dirty`, and for milestones `milestones`, `done`, `blocked`; a WP table may follow the packet).
 
 - `sync`: run `status`. If `count` is 0 return `clean` and stop. Otherwise `diff`, `commit --actor user`, then
   organize: file Inbox bullets, reconcile tracker edits, apply PLAN-CHANGED handling, update statuses and
@@ -139,6 +159,18 @@ Input: first line `VAULT OP: sync|begin|update|finish`, then a packet of at most
   as extra `parents` or `related`, maintain `## Children`, run `tracker`, commit `claude(done): <id> <title>`
   (use `claude(update): <id> blocked` when not done).
 
+- `roadmap`: for each proposed M in the packet run `new --kind milestone -m "..." --mtype T [--parent <T/I id>] [--depends-on M1,M2]`
+  (status `planned`; `--series fix` for perf/fix), fill `## Scope` (3 lines), run `roadmap --write`, commit `claude(roadmap): M<ids>`.
+  Create every M of the op before editing any note (`new` refuses a dirty vault).
+- `plan`: write the planner's WP rows (after the packet) verbatim under `## WPs` of the named M, run `wp-check Mn --write`, then (no
+  errors) set the M `in-progress` with `log-event`; commit `claude(plan): Mn`. Return `wp-check` errors as
+  `VAULT FAIL plan: <errors>` after committing.
+- `wave Mn`: apply `done:`/`blocked:` WP lists with `wp-set` (blocked WPs also block the M via `log-event`), run
+  `wp-ready Mn`, `wp-set` the chosen ready WPs to `running`, commit `claude(wave): Mn`; return one `READY:` line
+  (`M3.WP2 build surface calls=3 scope=src/a`, one per WP, max 8) or `NONE-READY`/`ALL-DONE`.
+- `finish Mn`: run `finish Mn` (it refreshes ROADMAP.md and completes the parent T/I once all its milestones are done/dropped),
+  commit `claude(done): Mn`. On an error from `finish`, return `VAULT FAIL finish: <error>`.
+
 ## Output (at most 12 lines, no prose)
 
 ```text
@@ -146,6 +178,7 @@ VAULT OK <op> | commits=<n> | <ids touched>
 USER: <n> inbox items filed (<ids>); PLAN-CHANGED: <ids> | none
 OPEN: <id> <status> <title>        (session start or when asked, max 8)
 ASK: <one question>                (only when truly ambiguous)
+READY: <M.WP> <kind> <depth> calls=<n> scope=<prefixes|->   (wave only)
 ```
 
 OPEN lines carry only `<id> <status>` plus the title truncated to 60 characters. Note contents and user free text

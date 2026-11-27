@@ -1,36 +1,40 @@
 Claude Orchestration Kit — package manifest
-Package version: 1.7.0
+Package version: 1.10.0
 
 Primary entrypoint: agents/orchestrator.md
 Universal contract: CLAUDE.md
 Topic rules: rules/*.md
 Agents: agents/*.md (orchestrator + stage leads + optional leaf workers)
 Skills: skills/*/SKILL.md
-Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/UPGRADE-1.7.0.md + docs/CLOUD.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
-Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/cloud_mock_check.py (cloud_infer mock-server suite) + evals/migrations/baseline-*.json (release hashes)
+Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/UPGRADE-1.7.0.md + docs/UPGRADE-1.8.0.md + docs/UPGRADE-1.9.0.md + docs/UPGRADE-1.10.0.md + docs/CLOUD.md + docs/VAULT.md + docs/MODEL-AND-CONTEXT.md
+Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/cloud_mock_check.py (cloud_infer mock-server suite) + evals/agentctl_check.py (agentctl suite) + evals/milestone_check.py (milestone/WP suite) + evals/migrations/baseline-*.json (release hashes)
 Settings: settings.json
 Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic); launched with `py -3`
 Vault hooks (1.5.0): hooks/vault_ctl.py (deterministic vault controller; SessionStart + UserPromptSubmit entry points) + hooks/vault_guard.py (PreToolUse confinement for vault-keeper); launched with `py -3`
 Installer/upgrader (1.6.0): tools/kit_upgrade.py (`--check|--apply`; stdlib; backup outside the project, rollback, conflict patches, settings merge).
 Cloud triage (1.7.0): hooks/cloud_infer.py (advisory Gemini/Groq triage of one vault note; stdlib; keys from env only; Haiku stays authoritative; off without a key or with CLAUDE_CLOUD_DISABLE=1); state in .claude/.cloud/ and optional cloud.json are user-owned and never touched by kit_upgrade; see docs/CLOUD.md.
-Vault agent: agents/vault-keeper.md (Haiku leaf, called only by orchestrator) + skills/vault-protocol/SKILL.md + rules/28-project-vault.md
-MCP: inline-scoped Context7 + major-pinned Playwright; optional Serena documented only
+Cloud jobs (1.8.0): tools/agentctl.py (local-first context reduction: microreader, logs, diff, mcp, packet; never runs commands, never blocks; repo content goes to Gemini/Groq only for jobs listed in cloud.json repo_jobs, default none); allowed by one settings.json permission entry; callable by implementation-lead, implementation-worker, testing-lead, test-runner; see docs/CLOUD.md.
+Vault agent: agents/vault-keeper.md (Haiku leaf, called only by orchestrator) + skills/vault-protocol/SKILL.md (protocol lives in the orchestrator; rules/28-project-vault.md removed in 1.9.0)
+Milestones (1.10.0): skills/milestone-planning/SKILL.md (planning-lead preload: formulate/dissect, WP row format) + playbooks/milestone-run.md + vault notes milestones/M<n>-slug.md and ROADMAP.md; keeper ops roadmap|plan|wave Mn|finish Mn; vault_ctl wp-check|wp-ready|wp-set|roadmap|new --kind milestone|finish Mn; vault-keeper cap 16 per prompt.
+MCP: Context7 inline in research-lead only; Playwright off by default (docs/MCP.md shows how to enable); optional Serena documented only
 Plugins: none
 
 Project vault (1.5.0):
 - `project-vault/` is an Obsidian-compatible git worktree of branch `obsidian`; the user's branch, index, and HEAD are never touched.
 - `vault-keeper` only writes markdown; hooks/vault_ctl.py does all git, bootstrap, and change detection. CLAUDE_VAULT_DISABLE=1 disables it.
-- vault-keeper calls carry a `VAULT OP:` header, are exempt from the descendant budget, and are capped at 8 per prompt.
+- vault-keeper calls carry a `VAULT OP:` header, are exempt from the descendant budget, and are capped at 16 per prompt (8 before 1.10.0).
 - vault_ctl `new --kind task|issue` allocates ids and creates notes under a live-owner lock; no-git change detection uses a content manifest; vault_guard also confines Read/Grep/Glob.
 
 Vault v2 (1.6.0): optional depends_on/priority, `queued` status, `vault_ctl.py queue`, events/events.jsonl, `.vault-schema` (lazy 1 -> 2 migration).
 
 Context diet (1.6.0): general rules are merged into rules/00-core.md; 110-documentation and 120-dependencies are path-scoped; always-loaded context (CLAUDE.md + unscoped rules) is capped at 12,000 chars by structural_check.
 
+Slim kit (1.9.0): always-loaded context (CLAUDE.md + unscoped rules 00-core, 18, 30) is about 7.9 KB, capped at 8,000 bytes (was 12,000 chars). Removed rules: 100-reliability-security, 150-git, 26-investigation-and-audit, 45-playbooks, 28-project-vault (content merged into 00-core, 30-stage-boundaries, orchestrator, vault-protocol). Rules 110/120 are path-scoped. New skill: session-handoff. Retired files are deleted by kit_upgrade when unmodified.
+
 Current model policy (1.4.2, unchanged in 1.5.0):
 - Only `claude-sonnet-5-5` and `claude-haiku-5-5` are permitted; all other model IDs and fallback paths are forbidden.
-- The main session, stage leads, and implementation worker use `claude-sonnet-5-5`.
-- Bounded workers and semantic watchdog hooks use `claude-haiku-5-5`.
+- The main session, planning/audit/implementation leads, plan-worker, and audit-worker use `claude-sonnet-5-5`.
+- research-lead, testing-lead, implementation-worker, other bounded workers, and semantic watchdog hooks use `claude-haiku-5-5`.
 - If a pinned model ID is unavailable, stop and report the blocker rather than substituting another model.
 - The main orchestrator has only the approved `Agent(...)` tool family; it cannot read files or use other tools.
 
@@ -68,7 +72,7 @@ Substantive rules:
 - Path-scoped UI/UX, API, database, testing, and generated-code rules
 
 Playbooks:
-.claude/playbooks/ — thin workflow contracts for recurring feature, bug-fix, refactor, and audit work.
+.claude/playbooks/ — thin workflow contracts for recurring feature, bug-fix, refactor, audit, and milestone-run work.
 
 Task proportionality:
 - Four task classes with non-resetting descendant-agent budgets
@@ -79,7 +83,7 @@ Task proportionality:
 Cost controls:
 - Explicit model, effort, and max-turn settings
 - MCP output ceiling
-- Bash dump-guard hook
+- Bash dump-guard and Agent proportionality prompt hooks removed in 1.9.0 (agent_guard.py enforces the hard cases)
 - Handoff and task-contract guidance (rules/00-core.md, skills/handoff-protocol)
 - Cost-focused evaluation scenarios
 - Haiku 5.5 used for bounded side work

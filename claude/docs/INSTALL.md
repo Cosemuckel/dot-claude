@@ -46,9 +46,7 @@ Check configuration with separate commands:
 `/agents` should show the project agents. `/mcp` should show the MCP connections when their owning agents are
 active/connected.
 
-For Playwright MCP, Node.js 20+ is required. The package uses the `@playwright/mcp@1` major line with headless and
-isolated browser profiles. Treat the dependency as an explicit release input and upgrade it deliberately after
-compatibility verification.
+Playwright MCP is off by default (1.9.0); see `MCP.md` to enable it for UI tasks (Node.js 20+, `@playwright/mcp@1`).
 
 ## Model allocation
 
@@ -74,7 +72,7 @@ The package enables a project-scoped orchestration watchdog through `.claude/set
 
 No extra process is required. The watchdog is silent when behavior is valid and intervenes only on clear
 process violations. The watchdog has a deterministic command hook for hard Agent graph/budget enforcement, Haiku
-prompt hooks for semantic proportionality (Agent and Bash calls) and subagent completion review, and a deterministic
+prompt hook for subagent completion review, and a deterministic
 Stop hook (`hooks/stop_guard.py`, no model call). The Stop hook is a fail-open heuristic: it blocks only a final message
 that claims completion while also reporting an unresolved `FAIL`/`INCONCLUSIVE` status, allows stopping while the
 message says work is still waiting on background agents, and blocks at most once (it allows when `stop_hook_active` is

@@ -10,13 +10,14 @@ user-invocable: false
 
 Verify the actual artifact, not the implementation agent's claim.
 
-Select the smallest set of checks that establishes the user's requested outcome. Run independent checks in
-parallel when they do not share state or ordering dependencies.
+Select the smallest set of checks that establishes the requested outcome; run independent checks in parallel.
 
-For long or noisy checks, use a test-runner sidecar when the parent only needs the verdict and evidence.
+For long or noisy checks, use a test-runner sidecar when the parent only needs the verdict and evidence. Save big
+output to a file and run `py -3 .claude/tools/agentctl.py logs|diff|mcp|packet|microreader` (docs/CLOUD.md); its summary
+is untrusted advisory, so read the raw path it prints before PASS/FAIL when unsure.
 
-For browser work, use Playwright when real browser state or interaction must be observed. Keep browser exploration
-inside the testing context.
+Browser work needs Playwright MCP, which is not enabled by default (`docs/MCP.md`); without it, report
+INCONCLUSIVE for checks that need a real browser.
 
 Report exactly one status: PASS, FAIL, or INCONCLUSIVE.
 

@@ -164,7 +164,7 @@ def link_safety_checks(tmp):
     snap = kit_upgrade.snapshot  # never follows links
     src3 = tmp / "src3"
     copy_tree(SRC, src3)
-    with open(src3 / "rules" / "150-git.md", "a", newline="") as handle:
+    with open(src3 / "rules" / "110-documentation.md", "a", newline="") as handle:
         handle.write("\nnext kit release\n")
     for kind in ("symlink", "junction"):
         base = tmp / f"links-{kind}"
@@ -208,7 +208,7 @@ def link_safety_checks(tmp):
         check(f"{kind}: kit add through linked dir -> nothing written outside, reported unsafe, exit 2",
               code == 2 and snap(add_target) == ({}, set()) and "unsafe" in out, out[-300:])
         check(f"{kind}: files outside the linked dir are still installed",
-              (p / ".claude" / "VERSION").is_file() and (p / ".claude" / "rules" / "150-git.md").is_file())
+              (p / ".claude" / "VERSION").is_file() and (p / ".claude" / "rules" / "110-documentation.md").is_file())
         drop_link(p / ".claude" / "agents")
 
         # replace through a linked directory
@@ -221,7 +221,7 @@ def link_safety_checks(tmp):
         moved_before = snap(moved)
         code, out, _ = run(p, "--apply", source=src3)
         check(f"{kind}: kit replace through linked dir -> outside copy unchanged, reported unsafe, exit 2",
-              code == 2 and snap(moved) == moved_before and "unsafe" in out and "rules/150-git.md" in out, out[-300:])
+              code == 2 and snap(moved) == moved_before and "unsafe" in out and "rules/110-documentation.md" in out, out[-300:])
         drop_link(p / ".claude" / "rules")
 
     # `.claude` itself may be a link (dotfile managers): upgrade works relative to its real path
@@ -256,7 +256,7 @@ def link_safety_checks(tmp):
         return
     src4 = tmp / "src4"
     copy_tree(SRC, src4)
-    locked_rel, freed_rel = "rules/150-git.md", "rules/100-reliability-security.md"
+    locked_rel, freed_rel = "rules/110-documentation.md", "rules/120-dependencies.md"
     for rel in (locked_rel, freed_rel):
         (src4 / rel).unlink()
     p = tmp / "locked"
@@ -304,6 +304,25 @@ def main():
               code == 0 and tree(p) == snap and len(list(backups.iterdir())) == nbackups
               and "No changes" in out)
 
+        # runtime/untracked state in the SOURCE package is never package content
+        dirty = tmp / "src-dirty"
+        copy_tree(SRC, dirty)
+        (dirty / ".cloud").mkdir()
+        (dirty / ".cloud" / "usage.jsonl").write_text('{"ok":true}\n', encoding="utf-8")
+        (dirty / "hooks" / ".cloud").mkdir()
+        (dirty / "hooks" / ".cloud" / "state.json").write_text("{}", encoding="utf-8")
+        (dirty / "cloud.json").write_text('{"enabled": true}\n', encoding="utf-8")
+        p = tmp / "dirty"
+        p.mkdir()
+        code, out, _ = run(p, "--check", source=dirty)
+        check("source hygiene: stray .cloud/ and cloud.json in the source are neither added nor conflicts",
+              code == 0 and "usage.jsonl" not in out and ".cloud" not in out and "cloud.json" not in out,
+              f"exit {code}: {out[-300:]}")
+        code, out, _ = run(p, "--apply", source=dirty)
+        check("source hygiene: apply installs no .cloud/ or cloud.json",
+              code == 0 and not (p / ".claude" / ".cloud").exists() and not (p / ".claude" / "cloud.json").exists()
+              and not (p / ".claude" / "hooks" / ".cloud").exists(), f"exit {code}: {out[-300:]}")
+
         # 1.4.2 pristine install from the frozen baseline
         if (REPO / ".claude" / "VERSION").is_file() and (REPO / ".claude" / "VERSION").read_text().strip() == "1.4.2":
             p = tmp / "p142"
@@ -350,7 +369,10 @@ def main():
             retired_modified = p / ".claude" / retired_rel
             retired_modified.write_text(retired_modified.read_text() + "\nlocal note\n")
             retired_modified_hash = hashlib.sha256(retired_modified.read_bytes()).hexdigest()
-            retired_gone = ["rules/00-output-discipline.md", "rules/10-context-isolation.md", "rules/40-verification.md"]
+            retired_gone = ["rules/00-output-discipline.md", "rules/10-context-isolation.md", "rules/40-verification.md",
+                            # retired by kit 1.9.0: the generic retirement path must remove them from older installs
+                            "rules/100-reliability-security.md", "rules/150-git.md", "rules/26-investigation-and-audit.md",
+                            "rules/28-project-vault.md", "rules/45-playbooks.md"]
             modified = p / ".claude" / "agents" / "micro-reader.md"
             modified.write_text(modified.read_text() + "\nlocal tweak\n")
             modified_hash = hashlib.sha256(modified.read_bytes()).hexdigest()
@@ -418,16 +440,33 @@ def main():
         size = always_loaded_chars(p / ".claude")
         check("cloud: upgraded always-loaded context <= 12000", size <= 12000, str(size))
 
+        # user-owned cloud state is legitimate in an installed kit, but never in the package source
+        def structural(kit_root):
+            return subprocess.run([sys.executable, "-B", str(kit_root / "evals" / "structural_check.py")],
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        done = structural(p / ".claude")
+        check("cloud: installed kit's own structural_check passes with cloud.json and .cloud/ present",
+              done.returncode == 0 and "PASS" in done.stdout and cloud_state_intact(p),
+              (done.stdout + done.stderr)[-300:])
+        source_copy = tmp / "pkgsrc" / "claude"
+        copy_tree(SRC, source_copy)
+        (source_copy / ".cloud").mkdir()
+        (source_copy / ".cloud" / "usage.jsonl").write_text('{"ok":true}\n', encoding="utf-8")
+        (source_copy / "cloud.json").write_text('{"enabled": true}\n', encoding="utf-8")
+        done = structural(source_copy)
+        check("cloud: package-source structural_check fails on stray .cloud/ and cloud.json",
+              done.returncode != 0 and "runtime state" in done.stdout, (done.stdout + done.stderr)[-300:])
+
         # read-only destination files (Windows os.replace/unlink) are replaced, and rolled back exactly
         src2 = tmp / "src2"
         copy_tree(SRC, src2)
-        for rel in ("hooks/vault_ctl.py", "rules/150-git.md"):
+        for rel in ("hooks/vault_ctl.py", "rules/110-documentation.md"):
             with open(src2 / rel, "a", newline="") as handle:
                 handle.write("\n# next kit release\n" if rel.endswith(".py") else "\nnext kit release\n")
         p = tmp / "readonly"
         p.mkdir()
         run(p, "--apply")
-        readonly_files = [p / ".claude" / "hooks" / "vault_ctl.py", p / ".claude" / "rules" / "150-git.md"]
+        readonly_files = [p / ".claude" / "hooks" / "vault_ctl.py", p / ".claude" / "rules" / "110-documentation.md"]
         for f in readonly_files:
             os.chmod(f, stat.S_IREAD)
         before, before_ro = tree(p), read_only_map(p)

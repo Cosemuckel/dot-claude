@@ -14,7 +14,7 @@ via `stop_hook_active`, and fails open on any error. The prompt layer covers `Pr
 ## Vault bookkeeping
 
 `orchestrator` may also call `vault-keeper` (leaf, Haiku). Those calls carry a `VAULT OP: sync|begin|update|finish`
-header instead of an ORCHESTRATION CONTROL block, are exempt from the descendant budget, and are capped at 8 per
+header instead of an ORCHESTRATION CONTROL block, are exempt from the descendant budget, and are capped at 16 per
 `prompt_id` by the deterministic guard; the semantic Agent watchdog always allows them. `hooks/vault_guard.py`
 (`PreToolUse` on `Write|Edit|Bash`) confines `vault-keeper` to `project-vault/` and to `vault_ctl.py` commands and is
 inert for every other agent. `SessionStart` and `UserPromptSubmit` run `vault_ctl.py` and never block.

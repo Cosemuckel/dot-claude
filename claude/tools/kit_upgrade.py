@@ -44,6 +44,9 @@ from pathlib import Path
 
 LEDGER = ".kit-state.json"
 CONFLICT_DIR = "upgrade-conflicts"
+# Source-side runtime/untracked state that is never package content: `.cloud/` at any depth and `cloud.json`.
+SOURCE_SKIP_DIRS = {".cloud"}
+SOURCE_SKIP_FILES = {"cloud.json"}
 SKIP_DIRS = {"__pycache__", CONFLICT_DIR, ".git"}
 LIST_LIMIT = 50
 MISSING = object()
@@ -142,9 +145,9 @@ def read_source(source):
         raise UpgradeError(f"source {source} is not a kit package (no VERSION file)")
     files = {}
     for dirpath, dirnames, filenames in os.walk(source):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and d not in SOURCE_SKIP_DIRS)
         for name in sorted(filenames):
-            if name.endswith((".pyc", ".pyo")):
+            if name.endswith((".pyc", ".pyo")) or name in SOURCE_SKIP_FILES:
                 continue
             full = Path(dirpath) / name
             rel = full.relative_to(source).as_posix()

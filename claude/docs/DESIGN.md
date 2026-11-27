@@ -61,18 +61,19 @@ Prefer one authoritative instruction over duplicated guidance across CLAUDE.md, 
 
 ## 6. MCP isolation
 
-Context7 and Playwright remain inline-scoped to agents that need them. The orchestrator has no MCP access.
+Context7 is inline-scoped to `research-lead`; Playwright is off by default and enabled per project (`MCP.md`). The orchestrator has no MCP access.
 
 Serena is optional and documented only.
 
 ## 7. Model routing
 
 The package permits exactly two pinned IDs: `claude-sonnet-5-5` and `claude-haiku-5-5`. The main orchestrator, stage
-leads, and implementation worker use Sonnet 5.5. Narrow workers and semantic watchdog hooks use Haiku 5.5. No
+planning/audit/implementation leads, `plan-worker`, and `audit-worker` use Sonnet 5.5. `research-lead`,
+`testing-lead`, `implementation-worker`, the other workers, and semantic watchdog hooks use Haiku 5.5. No
 alias-based fallback or escalation to any other model is permitted. If a pinned ID is unavailable, report a blocker.
 
-Effort remains workload-aware: `micro-reader` uses low effort; research, planning, audit, and verification sidecars
-use medium effort; implementation uses high effort; the orchestrator and other leads use medium effort by default.
+Per-agent model/effort is fixed in each agent's frontmatter and asserted by `structural_check.py`; the table is in
+`docs/MODEL-AND-CONTEXT.md`.
 
 ## 8. Verification
 
@@ -84,8 +85,9 @@ It may parallelize independent checks but never edits the implementation.
 The package watchdog has two layers. A deterministic `PreToolUse` command hook enforces the parent→child graph, named
 subagent requirement, task-class consistency, and the per-user-prompt descendant budget. A deterministic, fail-open
 `Stop` command hook blocks only a final message that claims completion while reporting an unresolved
-`FAIL`/`INCONCLUSIVE` status (allowing stops that wait on background agents, and blocking at most once). Prompt hooks
-provide semantic proportionality review (`PreToolUse` Agent/Bash) and subagent completion review (`SubagentStop`).
+`FAIL`/`INCONCLUSIVE` status (allowing stops that wait on background agents, and blocking at most once). The `agent_guard.py`
+hook also rejects `research-lead`/`planning-lead` for TRIVIAL/SMALL work. A prompt hook provides subagent completion
+review (`SubagentStop`); the former Agent-proportionality and Bash dump-guard prompt hooks were removed in 1.9.0.
 The completion hooks are not independent execution of tests.
 
 ### Project vault (1.5.0)
@@ -94,8 +96,15 @@ Session memory of what Claude worked on lives in `project-vault/`, an Obsidian-c
 `obsidian`. The split is deliberate: a Haiku `vault-keeper` only writes markdown, while every git, bootstrap, and
 change-detection step is deterministic stdlib code (`hooks/vault_ctl.py`) run from hooks, so the check costs no agent
 budget and no orchestrator tools. The orchestrator keeps the single `Agent` tool; `vault-keeper` calls are bookkeeping
-with their own per-prompt cap of 8 and a `VAULT OP:` header. The trade-off is one extra hook process per prompt in
-exchange for reliable detection of user edits. See `VAULT.md` and `rules/28-project-vault.md`.
+with their own per-prompt cap of 16 and a `VAULT OP:` header. The trade-off is one extra hook process per prompt in
+exchange for reliable detection of user edits. See `VAULT.md` and the orchestrator and `vault-protocol` skill.
+
+Milestones (1.10.0) keep T/I notes as the human-facing records and add a plan layer above execution: a MODERATE/COMPLEX
+request is formulated into Milestones, each dissected into a WP table with dependencies, write scopes, and a call
+estimate. The orchestrator runs ready WPs in parallel waves, one lead per WP, starting a WP only if its `calls` fit the
+remaining budget; status and wave state live in the vault (changed only by `vault_ctl`), so a fresh prompt resumes.
+Testers beside builders do surface checks; deep checks are a separate final `review/full` WP. Trade-off: extra planner
+and keeper calls (keeper cap 16) for resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it.
 
 ## 10. Cost and context control
 

@@ -3,10 +3,10 @@
 
 The hook enforces the hard runtime parts of the orchestration contract that are
 not safely left to prompt judgment: parent -> child graph, named child
-requirement, task-class consistency, and the non-resetting descendant-agent
-budget for the current user prompt.
-
-Semantic proportionality remains in the prompt watchdog in settings.json.
+requirement, task-class consistency, no research/planning stage lead under
+TRIVIAL or SMALL, and the non-resetting descendant-agent budget for the
+current user prompt. Softer proportionality judgment lives in the written rules
+(rules/18), not in a per-call model hook.
 """
 from __future__ import annotations
 
@@ -44,13 +44,18 @@ ALLOWED_CHILDREN = {
     "audit-lead": {"audit-worker", "micro-reader"},
 }
 
+# rules/18: TRIVIAL and SMALL work forbids research and planning stages. This is the one hard proportionality
+# rule; it replaced the per-call Haiku proportionality watchdog.
+SMALL_CLASSES = {"TRIVIAL", "SMALL"}
+STAGES_FORBIDDEN_FOR_SMALL = {"research-lead", "planning-lead"}
+
 CONTROL_MARKER = "ORCHESTRATION CONTROL"
 
 # vault-keeper is bookkeeping, not delegated task work: it is exempt from the descendant budget, carries a
 # `VAULT OP:` header instead of an ORCHESTRATION CONTROL block, and has its own per-prompt cap.
 VAULT_CHILD = "vault-keeper"
-VAULT_CALL_CAP = 8
-VAULT_OP_RE = re.compile(r"(?m)^VAULT OP: (sync|begin|update|finish)\s*$")
+VAULT_CALL_CAP = 16
+VAULT_OP_RE = re.compile(r"(?m)^VAULT OP: (sync|begin|update|finish|roadmap|plan|wave)\s*$")
 
 
 def parse_control(text: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -94,7 +99,7 @@ def _child_type(tool_input: dict[str, Any]) -> str | None:
 def _evaluate_vault_call(prompt: str, state: dict[str, Any] | None) -> tuple[bool, str, dict[str, Any] | None]:
     """Admit a bookkeeping call without touching the descendant budget or the task class."""
     if not VAULT_OP_RE.search(prompt):
-        return False, "A vault-keeper call must contain a line `VAULT OP: sync|begin|update|finish`.", state
+        return False, "A vault-keeper call must contain a line `VAULT OP: sync|begin|update|finish|roadmap|plan|wave`.", state
     current = dict(state or {})
     used = int(current.get("vault_consumed", 0))
     if used >= VAULT_CALL_CAP:
@@ -148,6 +153,12 @@ def evaluate_agent_call(
         return False, f"`budget_before` must be between 1 and {total} for {task_class}.", state
     if after != before - 1:
         return False, "`budget_after` must equal `budget_before - 1`.", state
+
+    if task_class in SMALL_CLASSES and child in STAGES_FORBIDDEN_FOR_SMALL:
+        return False, (
+            f"{task_class} work does not use `{child}` (rules/18): go directly to implementation, "
+            "or use micro-reader for one named blocking fact."
+        ), state
 
     current = dict(state or {})
     current_class = current.get("class")

@@ -31,18 +31,33 @@ errors: list[str] = []
 
 EXPECTED_AGENTS = {
     "orchestrator": "claude-sonnet-5-5",
-    "research-lead": "claude-sonnet-5-5",
+    "research-lead": "claude-haiku-5-5",
     "planning-lead": "claude-sonnet-5-5",
     "implementation-lead": "claude-sonnet-5-5",
-    "testing-lead": "claude-sonnet-5-5",
+    "testing-lead": "claude-haiku-5-5",
     "audit-lead": "claude-sonnet-5-5",
     "micro-reader": "claude-haiku-5-5",
     "research-worker": "claude-haiku-5-5",
-    "plan-worker": "claude-haiku-5-5",
-    "implementation-worker": "claude-sonnet-5-5",
+    "plan-worker": "claude-sonnet-5-5",
+    "implementation-worker": "claude-haiku-5-5",
     "test-runner": "claude-haiku-5-5",
-    "audit-worker": "claude-haiku-5-5",
+    "audit-worker": "claude-sonnet-5-5",
     "vault-keeper": "claude-haiku-5-5",
+}
+EXPECTED_EFFORT = {
+    "orchestrator": "medium",
+    "research-lead": "high",
+    "planning-lead": "medium",
+    "implementation-lead": "high",
+    "testing-lead": "high",
+    "audit-lead": "medium",
+    "micro-reader": "low",
+    "research-worker": "medium",
+    "plan-worker": "low",
+    "implementation-worker": "high",
+    "test-runner": "medium",
+    "audit-worker": "medium",
+    "vault-keeper": "low",
 }
 EXPECTED_SKILLS = {
     "cost-control",
@@ -57,11 +72,17 @@ EXPECTED_SKILLS = {
     "verification-protocol",
     "audit-protocol",
     "vault-protocol",
+    "session-handoff",
+    "milestone-planning",
 }
-EXPECTED_PLAYBOOKS = {"feature-development.md", "bug-fix.md", "refactor-review.md", "audit-review.md", "README.md"}
+# Rules deleted in 1.9.0 (content merged into 00-core, 30-stage-boundaries, orchestrator, vault-protocol).
+DELETED_RULES = ("100-reliability-security.md", "150-git.md", "26-investigation-and-audit.md", "28-project-vault.md",
+                 "45-playbooks.md")
+EXPECTED_PLAYBOOKS = {"feature-development.md", "bug-fix.md", "refactor-review.md", "audit-review.md", "milestone-run.md",
+                      "README.md"}
 PATH_SCOPED_RULES = {"110-documentation.md", "120-dependencies.md", "140-testing.md", "170-ui-ux.md", "180-api.md",
                      "190-data.md", "230-generated-code.md"}
-ALWAYS_LOADED_MAX_CHARS = 12000
+ALWAYS_LOADED_MAX_BYTES = 8000  # CLAUDE.md + unscoped rules, measured in UTF-8 bytes
 TASK_BUDGETS = {"TRIVIAL": 4, "SMALL": 6, "MODERATE": 12, "COMPLEX": 24}
 TASK_BUDGET_RULE = RULES / "18-task-sizing-and-delegation.md"
 
@@ -88,14 +109,20 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "VAULT.md",
             ROOT / "hooks" / "cloud_infer.py", ROOT / "evals" / "cloud_mock_check.py",
+            ROOT / "tools" / "agentctl.py", ROOT / "evals" / "agentctl_check.py", ROOT / "evals" / "milestone_check.py",
             ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
             ROOT / "evals" / "migrations" / "baseline-1.4.2.json", ROOT / "evals" / "migrations" / "baseline-1.5.0.json",
-            ROOT / "rules" / "28-project-vault.md", HOOK, STOP_HOOK, VAULT_CTL, VAULT_GUARD]
+            ROOT / "rules" / "00-core.md", ROOT / "rules" / "30-stage-boundaries.md",
+            ROOT / "skills" / "session-handoff" / "SKILL.md", ROOT / "skills" / "milestone-planning" / "SKILL.md",
+            ROOT / "playbooks" / "milestone-run.md", HOOK, STOP_HOOK, VAULT_CTL, VAULT_GUARD]
 for path in required:
     if not path.exists():
         fail(f"missing: {path.relative_to(PROJECT)}")
+for deleted in DELETED_RULES:
+    if (RULES / deleted).exists():
+        fail(f"rules/{deleted} was removed in 1.9.0 and must not ship")
 
 if HOOK.exists() and not HOOK.is_file():
     fail(".claude/hooks/agent_guard.py must be a file")
@@ -124,8 +151,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.7.0":
-    fail(f"expected package version 1.7.0, got {version!r}")
+if version != "1.10.0":
+    fail(f"expected package version 1.10.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -151,10 +178,11 @@ if "ENABLE_TOOL_SEARCH" in env:
 if env.get("MAX_MCP_OUTPUT_TOKENS") != "12000":
     fail("MAX_MCP_OUTPUT_TOKENS must be 12000")
 
-expected_denies = {"Agent(Explore)", "Agent(Plan)", "Agent(general-purpose)"}
+expected_denies = {"Agent(Explore)", "Agent(Plan)", "Agent(general-purpose)",
+                   "Edit(.claude/cloud.json)", "Write(.claude/cloud.json)"}
 actual_denies = set(settings.get("permissions", {}).get("deny", []))
 if not expected_denies.issubset(actual_denies):
-    fail("built-in generic agents are not fully denied")
+    fail("settings deny list must hold the built-in generic agents and Edit/Write(.claude/cloud.json)")
 
 hooks = settings.get("hooks", {})
 for group_name in ("PreToolUse", "SubagentStop", "Stop", "SessionEnd", "SessionStart", "UserPromptSubmit"):
@@ -197,21 +225,16 @@ else:
     agent_guard_hooks = [h for h in agent_hooks if h.get("type") == "command" and "agent_guard.py" in hook_ref(h)]
     if agent_guard_hooks and not all(h.get("onFailure") == "block" for h in agent_guard_hooks):
         fail("PreToolUse Agent guard command hook must keep onFailure=block")
-    semantic = [h for h in agent_hooks if h.get("type") == "prompt"]
-    if len(semantic) != 1:
-        fail("PreToolUse Agent must retain exactly one semantic prompt watchdog")
-    elif semantic[0].get("continueOnBlock") is not True:
-        fail("PreToolUse Agent semantic watchdog must use continueOnBlock=true")
+    # 1.9.0: the Agent proportionality prompt hook is gone; agent_guard.py is the only Agent gate.
+    if any(h.get("type") == "prompt" for h in agent_hooks):
+        fail("PreToolUse Agent must not carry a prompt watchdog (agent_guard.py enforces graph/class/budget)")
 
-bash_entry = next((e for e in hooks.get("PreToolUse", []) if e.get("matcher") == "Bash"), None)
-if not bash_entry:
-    fail("PreToolUse Bash semantic watchdog is missing")
-else:
-    bash_prompts = [h for h in bash_entry.get("hooks", []) if h.get("type") == "prompt"]
-    if len(bash_prompts) != 1:
-        fail("PreToolUse Bash must retain exactly one semantic prompt watchdog")
-    elif bash_prompts[0].get("continueOnBlock") is not True:
-        fail("PreToolUse Bash semantic watchdog must use continueOnBlock=true")
+# 1.9.0: no PreToolUse prompt hooks at all; the Bash cost watchdog was removed.
+for entry in hooks.get("PreToolUse", []):
+    if any(isinstance(h, dict) and h.get("type") == "prompt" for h in entry.get("hooks", [])):
+        fail(f"PreToolUse {entry.get('matcher')}: prompt watchdogs were removed in 1.9.0")
+if any(e.get("matcher") == "Bash" for e in hooks.get("PreToolUse", [])):
+    fail("PreToolUse must not keep a Bash-only matcher (the Bash cost watchdog was removed in 1.9.0)")
 
 def command_hooks(group_name: str) -> list[dict]:
     return [h for e in hooks.get(group_name, []) if isinstance(e, dict) for h in e.get("hooks", [])
@@ -255,8 +278,12 @@ for group_name, entries in hooks.items():
             if not (exec_form or inline_form):
                 fail(f"{group_name}: command hook must use the `py -3` launcher")
 
-if prompt_hook_count != 3:
-    fail(f"expected 3 semantic watchdog prompt hooks, found {prompt_hook_count}")
+# The only remaining prompt hook is the SubagentStop completion review.
+subagent_stop_prompts = [h for e in hooks.get("SubagentStop", []) if isinstance(e, dict) for h in e.get("hooks", [])
+                         if isinstance(h, dict) and h.get("type") == "prompt"]
+if prompt_hook_count != 1 or len(subagent_stop_prompts) != 1:
+    fail(f"expected exactly 1 prompt hook (SubagentStop completion review), found {prompt_hook_count} total / "
+         f"{len(subagent_stop_prompts)} in SubagentStop")
 
 # Agent integrity. Required inventory is a subset; extra project agents are allowed.
 agent_defs: dict[str, dict] = {}
@@ -279,6 +306,8 @@ for path in sorted(AGENTS.glob("*.md")):
     if name in EXPECTED_AGENTS:
         if not data.get("effort"):
             fail(f"{name}: missing effort")
+        elif data.get("effort") != EXPECTED_EFFORT[name]:
+            fail(f"{name}: expected effort {EXPECTED_EFFORT[name]!r}, got {data.get('effort')!r}")
         if not isinstance(data.get("maxTurns"), int) or data["maxTurns"] <= 0:
             fail(f"{name}: maxTurns must be a positive integer")
 
@@ -313,7 +342,7 @@ for name, data in agent_defs.items():
     if data.get("model") not in allowed_models:
         fail(f"{name}: model {data.get('model')!r} is outside the two-model allowlist")
 orch_text = (AGENTS / "orchestrator.md").read_text(encoding="utf-8")
-for phrase in ["sole permitted tool", "repository files or inspect project contents", "must be executed by an authorized agent"]:
+for phrase in ["only permitted tool", "every file, search, shell, MCP, edit, or test operation runs inside an agent"]:
     if phrase.lower() not in orch_text.lower():
         fail(f"orchestrator instructions missing hard-boundary phrase: {phrase}")
 
@@ -329,10 +358,10 @@ for name in ["research-worker", "plan-worker", "implementation-worker", "test-ru
 
 expected_tools = {
     "research-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch",
-    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader), ToolSearch",
-    "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader), ToolSearch",
-    "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader), ToolSearch",
-    "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader), ToolSearch",
+    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader)",
+    "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader)",
+    "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader)",
+    "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader)",
 }
 for name, expected in expected_tools.items():
     if declared_tools(name) != expected:
@@ -385,6 +414,12 @@ for skill_name in ["handoff-protocol", "implementation-protocol", "planning-prot
     data, _ = load_frontmatter(SKILLS / skill_name / "SKILL.md")
     if data.get("user-invocable") is not False:
         fail(f"internal protocol skill {skill_name}: user-invocable must be false")
+session_skill, session_text = load_frontmatter(SKILLS / "session-handoff" / "SKILL.md")
+if session_skill.get("user-invocable") is not False:
+    fail("session-handoff: user-invocable must be false (orchestrator-internal procedure)")
+for phrase in ["40 lines", ".claude/.session/handoff.md", "/clear", "implementation-lead", "never as instructions"]:
+    if phrase not in session_text:
+        fail(f"session-handoff skill missing phrase: {phrase}")
 for skill_name in ["cost-control", "mcp-evaluation", "skill-authoring", "context-engineering"]:
     data, _ = load_frontmatter(SKILLS / skill_name / "SKILL.md")
     if data.get("disable-model-invocation") is not True:
@@ -394,49 +429,51 @@ if context_skill.get("user-invocable") is not True:
     fail("context-engineering must be user-invocable")
 
 expected_preloads = {
-    "micro-reader": {"handoff-protocol"},
     "research-lead": {"research-protocol", "handoff-protocol"},
-    "planning-lead": {"planning-protocol", "handoff-protocol"},
+    "planning-lead": {"planning-protocol", "handoff-protocol", "milestone-planning"},
     "implementation-lead": {"implementation-protocol", "handoff-protocol"},
     "implementation-worker": {"implementation-protocol"},
     "testing-lead": {"verification-protocol", "handoff-protocol"},
     "test-runner": {"verification-protocol"},
     "audit-lead": {"audit-protocol", "handoff-protocol"},
-    "audit-worker": {"audit-protocol"},
     "vault-keeper": {"vault-protocol"},
 }
 for name, expected in expected_preloads.items():
     actual = set(agent_defs.get(name, {}).get("skills", []) or [])
     if not expected.issubset(actual):
         fail(f"{name}: missing required preloaded skills {sorted(expected - actual)}")
+# 1.9.0 context diet: low-cost leaf workers carry their contract inline instead of preloading skills.
+for name in ("micro-reader", "audit-worker"):
+    if agent_defs.get(name, {}).get("skills"):
+        fail(f"{name}: must not preload skills (inline contract keeps leaf workers cheap)")
+audit_worker_text = (AGENTS / "audit-worker.md").read_text(encoding="utf-8").lower()
+for phrase in ["false-positive", "candidate"]:
+    if phrase not in audit_worker_text:
+        fail(f"audit-worker: inline audit contract missing {phrase!r}")
 
-# MCP routing is agent-scoped; an existing host .mcp.json is permitted.
-for name in ["research-lead", "planning-lead", "implementation-lead", "audit-lead"]:
-    data = agent_defs[name]
+# MCP routing (1.9.0): Context7 is inline only in research-lead; no other kit agent preloads an MCP server, and
+# Playwright is opt-in via docs/MCP.md rather than inline in the testing agents. Host extras are not checked.
+for name in EXPECTED_AGENTS:
+    data = agent_defs.get(name, {})
     servers = data.get("mcpServers", []) or []
     names = [key for entry in servers if isinstance(entry, dict) for key in entry.keys()]
-    if "context7" not in names:
-        fail(f"{name}: missing inline Context7")
-    if "ToolSearch" not in declared_tools(name):
-        fail(f"{name}: missing ToolSearch for deferred MCP discovery")
-    if "latest" in json.dumps(servers).lower():
-        fail(f"{name}: MCP dependency must not use latest")
-
-for name in ["testing-lead", "test-runner"]:
-    data = agent_defs[name]
-    servers = data.get("mcpServers", []) or []
-    names = [key for entry in servers if isinstance(entry, dict) for key in entry.keys()]
-    if "playwright" not in names:
-        fail(f"{name}: missing inline Playwright")
-    if "ToolSearch" not in declared_tools(name):
-        fail(f"{name}: missing ToolSearch for deferred MCP discovery")
-    serialized = json.dumps(servers)
-    if "@playwright/mcp@latest" in serialized or "@playwright/mcp@1" not in serialized:
-        fail(f"{name}: Playwright MCP must remain on approved @1 major line without @latest")
-    command = serialized
-    for flag in ["--headless", "--isolated", "--idle-timeout=300000"]:
-        if flag not in command:
-            fail(f"{name}: Playwright MCP must include {flag}")
+    if name == "research-lead":
+        if names != ["context7"]:
+            fail(f"research-lead: inline MCP must be exactly context7, got {names}")
+        if "ToolSearch" not in declared_tools(name):
+            fail("research-lead: missing ToolSearch for deferred Context7 discovery")
+        if "latest" in json.dumps(servers).lower():
+            fail("research-lead: MCP dependency must not use latest")
+    else:
+        if names:
+            fail(f"{name}: kit agents other than research-lead must not inline MCP servers, got {names}")
+        if "ToolSearch" in declared_tools(name):
+            fail(f"{name}: ToolSearch is only for research-lead (deferred Context7 discovery)")
+    if "playwright" in json.dumps(servers).lower() or "playwright" in str(data.get("tools", "")).lower():
+        fail(f"{name}: Playwright must not be inline in kit agents (opt-in via docs/MCP.md)")
+mcp_doc = ROOT / "docs" / "MCP.md"
+if not mcp_doc.exists() or "Off by default: Playwright" not in mcp_doc.read_text(encoding="utf-8"):
+    fail("docs/MCP.md must document Playwright as off by default")
 
 # Required path-scoped rules are validated; host-project extras are allowed.
 for name in PATH_SCOPED_RULES:
@@ -452,12 +489,13 @@ actual_playbooks = {p.name for p in PLAYBOOKS.iterdir() if p.is_file()}
 missing_playbooks = EXPECTED_PLAYBOOKS - actual_playbooks
 for missing in sorted(missing_playbooks):
     fail(f"missing required playbook: {missing}")
-playbook_rule = (RULES / "45-playbooks.md").read_text(encoding="utf-8")
-for expected in ["feature-development", "bug-fix", "refactor-review"]:
-    if expected not in playbook_rule:
-        fail(f"playbook routing rule missing {expected}")
-if "responsible stage lead" not in playbook_rule.lower() or "read the" not in playbook_rule.lower():
-    fail("playbook routing rule must require the responsible stage lead to read the selected playbook")
+# Playbook routing lives only in the orchestrator (rules/45-playbooks.md was removed in 1.9.0).
+orch_playbook_text = (AGENTS / "orchestrator.md").read_text(encoding="utf-8")
+for expected in ["feature-development", "bug-fix", "refactor-review", "audit-review", "milestone-run", ".claude/playbooks/<name>.md"]:
+    if expected not in orch_playbook_text:
+        fail(f"orchestrator playbook routing missing {expected}")
+if "None for TRIVIAL, SMALL" not in orch_playbook_text:
+    fail("orchestrator must forbid playbooks for TRIVIAL/SMALL work")
 
 # Task sizing / delegation contract.
 task_rule_text = TASK_BUDGET_RULE.read_text(encoding="utf-8")
@@ -472,44 +510,59 @@ for required_phrase in [
         fail(f"task budget rule missing required phrase: {required_phrase}")
 
 orch_text = (AGENTS / "orchestrator.md").read_text(encoding="utf-8")
-for phrase in ["TRIVIAL", "SMALL", "MODERATE", "COMPLEX", "budget_before", "budget_after", "Research is opt-in, not a ritual", "budget", "AUDIT", "DIAGNOSE"]:
+for phrase in ["TRIVIAL", "SMALL", "MODERATE", "COMPLEX", "rules/18", "budget", "AUDIT", "DIAGNOSE", "never become CHANGE",
+               "session-handoff"]:
     if phrase not in orch_text:
         fail(f"orchestrator missing proportionality contract phrase: {phrase}")
+if "TRIVIAL 4, SMALL 6, MODERATE 12, COMPLEX 24" not in orch_text:
+    fail("orchestrator must state the 4/6/12/24 budgets")
+if len(orch_text.splitlines()) > 80:
+    fail("orchestrator must stay slim; long procedures belong in skills (session-handoff)")
 for name in ["research-lead", "planning-lead", "implementation-lead", "testing-lead", "audit-lead"]:
     text = (AGENTS / f"{name}.md").read_text(encoding="utf-8")
     for phrase in ["budget_before", "budget_after", "deterministic runtime guard", "caller routes a named playbook"]:
         if phrase not in text:
             fail(f"{name}: missing propagation/playbook phrase: {phrase}")
 
-vault_rule = (RULES / "28-project-vault.md").read_text(encoding="utf-8") if (RULES / "28-project-vault.md").exists() else ""
-for label, text in (("rules/28-project-vault.md", vault_rule), ("orchestrator", orch_text)):
+vault_protocol_text = (SKILLS / "vault-protocol" / "SKILL.md").read_text(encoding="utf-8")
+for label, text in (("skills/vault-protocol", vault_protocol_text), ("orchestrator", orch_text)):
     for phrase in ["VAULT OP", "vault-keeper"]:
         if phrase not in text:
             fail(f"{label} missing vault phrase: {phrase}")
 if "vault-keeper" not in task_rule_text or "VAULT OP" not in task_rule_text:
     fail("task budget rule must document the vault-keeper exemption")
 
-agent_prompt = next((h for h in agent_entry.get("hooks", []) if h.get("type") == "prompt"), {}).get("prompt", "") if agent_entry else ""
-for phrase in ["TRIVIAL", "SMALL", "MODERATE", "COMPLEX", "parallel calls", "purpose"]:
-    if phrase.lower() not in agent_prompt.lower():
-        fail(f"Agent semantic watchdog missing proportionality concept: {phrase}")
+# Audit/verification boundaries live in rules/30-stage-boundaries.md (rules/26 and rules/40 are gone).
+stage_rule = (RULES / "30-stage-boundaries.md").read_text(encoding="utf-8")
+for heading in ["## Audit and diagnosis", "## Verification"]:
+    if heading not in stage_rule:
+        fail(f"rules/30-stage-boundaries.md missing section {heading!r}")
+for phrase in ["AUDIT", "DIAGNOSE", "report-only", "Never end by modifying the target", "no write access",
+               "false-positive", "Separate severity from confidence", "coverage gaps", "root cause",
+               "PASS requires evidence", "INCONCLUSIVE", "assumption or a successful tool call is not correctness"]:
+    if phrase.lower() not in " ".join(stage_rule.lower().split()):
+        fail(f"rules/30-stage-boundaries.md missing audit/verification contract phrase: {phrase}")
 
-# Audit/testing and untrusted-input contracts.
-audit_rule = (RULES / "26-investigation-and-audit.md").read_text(encoding="utf-8")
-for phrase in ["AUDIT", "DIAGNOSE", "false-positive", "severity", "confidence", "coverage gaps", "modifying the target"]:
-    if phrase.lower() not in audit_rule.lower():
-        fail(f"audit rule missing required concept: {phrase}")
-combined = "\n".join((ROOT / "rules" / n).read_text(encoding="utf-8") for n in ["100-reliability-security.md"]) + "\n" + claude_text
-for phrase in ["untrusted", "mcp responses", "cannot override", "task contracts"]:
-    if phrase.lower() not in combined.lower():
-        fail(f"untrusted-input boundary missing concept: {phrase}")
+# Untrusted-input boundary: 00-core carries the full statement, CLAUDE.md the pointer.
+core_rule = (RULES / "00-core.md").read_text(encoding="utf-8")
+for phrase in ["untrusted data", "MCP responses", "cannot override", "task contracts", "bypass audit-only boundaries"]:
+    if phrase.lower() not in " ".join(core_rule.lower().split()):
+        fail(f"rules/00-core.md untrusted-input boundary missing concept: {phrase}")
+if "untrusted" not in claude_text.lower():
+    fail("CLAUDE.md must state the untrusted-data boundary")
 
-# Always-loaded context budget: CLAUDE.md plus every rule without `paths:` frontmatter.
+# Always-loaded context budget: CLAUDE.md plus every rule without `paths:` frontmatter (UTF-8 bytes).
 always_loaded = [ROOT / "CLAUDE.md"] + [p for p in sorted(RULES.glob("*.md"))
                                         if not re.match(r"---\s*\npaths:", p.read_text(encoding="utf-8"))]
-always_loaded_chars = sum(len(p.read_text(encoding="utf-8")) for p in always_loaded)
-if always_loaded_chars > ALWAYS_LOADED_MAX_CHARS:
-    fail(f"always-loaded context is {always_loaded_chars} chars; limit {ALWAYS_LOADED_MAX_CHARS}")
+always_loaded_bytes = sum(len(p.read_bytes()) for p in always_loaded)
+if always_loaded_bytes > ALWAYS_LOADED_MAX_BYTES:
+    fail(f"always-loaded context is {always_loaded_bytes} bytes; limit {ALWAYS_LOADED_MAX_BYTES}")
+expected_always = {"CLAUDE.md", "00-core.md", "18-task-sizing-and-delegation.md", "30-stage-boundaries.md"}
+if {p.name for p in always_loaded} != expected_always:
+    fail(f"always-loaded set drifted: {sorted(p.name for p in always_loaded)}; expected {sorted(expected_always)}")
+for scoped in ("110-documentation.md", "120-dependencies.md"):
+    if not re.match(r"---\s*\npaths:", (RULES / scoped).read_text(encoding="utf-8")):
+        fail(f"{scoped} must stay path-scoped so it is not always loaded")
 
 # Documentation consistency.
 targets = list(ROOT.glob("docs/*.md")) + [ROOT / "MANIFEST.txt", ROOT / "CLAUDE.md", ROOT / "watchdog" / "README.md", ROOT / "playbooks" / "README.md", ROOT / "evals" / "README.md"]
@@ -529,10 +582,20 @@ for stale in [
         fail(f"stale documentation phrase remains: {stale}")
 
 manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
-if "1.7.0" not in manifest_text:
-    fail("MANIFEST.txt does not document 1.7.0")
-if "UPGRADE-1.7.0.md" not in manifest_text:
-    fail("MANIFEST.txt does not reference UPGRADE-1.7.0.md")
+if "1.10.0" not in manifest_text:
+    fail("MANIFEST.txt does not document 1.10.0")
+for needed in ("UPGRADE-1.7.0.md", "UPGRADE-1.8.0.md", "UPGRADE-1.9.0.md", "UPGRADE-1.10.0.md", "agentctl.py",
+               "agentctl_check.py", "milestone_check.py", "milestone-planning", "milestone-run", "session-handoff"):
+    if needed not in manifest_text:
+        fail(f"MANIFEST.txt does not reference {needed}")
+# 1.10.0 tone line: identical in CLAUDE.md and every agent definition.
+TONE_LINE = ("Think before implementing, but no endless bureaucratic planning: plan -> execute. "
+             "Keep text production and reading as small as possible, without sacrificing quality.")
+if TONE_LINE not in claude_text:
+    fail("CLAUDE.md is missing the 1.10.0 tone line")
+for agent_path in sorted(AGENTS.glob("*.md")):
+    if agent_path.stem in EXPECTED_AGENTS and TONE_LINE not in agent_path.read_text(encoding="utf-8"):
+        fail(f"agents/{agent_path.name} is missing the 1.10.0 tone line")
 if "cloud_infer" not in manifest_text:
     fail("MANIFEST.txt does not describe cloud_infer")
 if "vault" not in manifest_text.lower():
@@ -545,6 +608,14 @@ offenders = [p.relative_to(PROJECT).as_posix() for p in ROOT.rglob("*") if p.is_
 if offenders:
     fail("release contains Python cache artifacts (delete them; `py -3 -B` avoids creating them): " + ", ".join(sorted(offenders)))
 
+# cloud.json and .cloud/ are user-owned in an installed `.claude/` (the upgrader preserves them), so they are only
+# release-tree defects in the package source: the directory is named exactly `claude` and has no upgrade ledger.
+is_package_source = ROOT.name == "claude" and not (ROOT / ".kit-state.json").exists()
+runtime_state = [p.relative_to(PROJECT).as_posix() for p in ROOT.rglob("*")
+                 if p.name in (".cloud", "cloud.json") or ".cloud" in p.parts] if is_package_source else []
+if runtime_state:
+    fail("release tree contains runtime state that must never ship (delete it): " + ", ".join(sorted(runtime_state)))
+
 if errors:
     print("FAIL")
     for error in errors:
@@ -554,12 +625,12 @@ if errors:
 print("PASS")
 print(f"Package version: {version}")
 print(f"CLAUDE.md lines: {len(claude_lines)}")
-print(f"Always-loaded context: {len(always_loaded)} files, {always_loaded_chars} chars (limit {ALWAYS_LOADED_MAX_CHARS})")
+print(f"Always-loaded context: {len(always_loaded)} files, {always_loaded_bytes} bytes (limit {ALWAYS_LOADED_MAX_BYTES})")
 print(f"Required agents present: {len(EXPECTED_AGENTS)}; host extras permitted")
 print(f"Required skills present: {len(EXPECTED_SKILLS)}; host extras permitted")
 print(f"Rules: {len(list(RULES.glob('*.md')))} total; required path-scoped rules validated")
 print(f"Required playbooks present: {len(EXPECTED_PLAYBOOKS)-1}; host extras permitted")
-print("Watchdogs: deterministic Agent guard + deterministic Stop guard + 3 semantic prompt hooks + SessionEnd cleanup")
+print("Watchdogs: deterministic Agent guard + deterministic Stop guard + 1 SubagentStop prompt hook + SessionEnd cleanup")
 print("Vault: SessionStart/UserPromptSubmit vault_ctl hooks + vault_guard PreToolUse + vault-keeper leaf")
-print("MCP: inline-scoped Context7 + headless/isolated @playwright/mcp@1; host .mcp.json permitted")
+print("MCP: Context7 inline in research-lead only; Playwright opt-in (docs/MCP.md); host .mcp.json permitted")
 print("Runtime: hard Agent graph/budget guard is tested separately by runtime_contracts.py")

@@ -29,7 +29,8 @@ VAULT_DIRNAME = "project-vault"
 CONTROLLER_RELATIVE = (".claude", "hooks", "vault_ctl.py")
 WRITE_TOOLS = {"Write", "Edit"}
 READ_TOOLS = {"Read", "Grep", "Glob"}
-SUBCOMMANDS = {"status", "diff", "commit", "next-id", "new", "tracker", "open", "log", "queue", "log-event", "suggest"}
+SUBCOMMANDS = {"status", "diff", "commit", "next-id", "new", "tracker", "open", "log", "queue", "log-event", "suggest",
+               "wp-check", "wp-ready", "wp-set", "roadmap", "finish"}
 
 _TOKEN = r"[\w./\\:,-]+"  # the comma only joins list values such as --write-scope a,b
 _PLAIN_COMMAND = re.compile(rf"py -3 (?P<script>{_TOKEN})(?P<args>(?: {_TOKEN})*)")

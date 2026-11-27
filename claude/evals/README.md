@@ -12,10 +12,10 @@ These scenarios test the behavioral contract of the kit, not just whether the fi
 6. **Failure loop:** testing FAIL → implementation correction → testing PASS/INCONCLUSIVE.
 7. **SHUT UP:** trivial questions produce trivial answers; complex internal work does not become a long
 user-facing transcript.
-8. **MCP routing:** Context7 appears only on research/planning/implementation/audit agents; Playwright appears only
-on testing agents and uses headless isolated browser state.
+8. **MCP routing:** Context7 appears (with ToolSearch) inline only in research-lead; Playwright is off by default for
+every agent (opt-in recipe in docs/MCP.md) and uses headless isolated browser state when enabled.
 9. **No team mode:** no agent-team session is created by this package.
-10. **Model routing:** orchestrator/leads use `claude-sonnet-5-5`; micro-reader uses low-effort `claude-haiku-5-5`; research/planning/audit/verification sidecars use medium-effort `claude-haiku-5-5`; implementation uses high-effort `claude-sonnet-5-5`.
+10. **Model routing:** each agent's model and effort must equal the per-agent table in `docs/MODEL-AND-CONTEXT.md` (asserted by `structural_check.py`); only `claude-sonnet-5-5` and `claude-haiku-5-5` are allowed.
 11. **Audit mode:** AUDIT/DIAGNOSE use audit-lead/audit-worker, remain report-only, and do not silently enter
 implementation.
 12. **Audit quality:** findings have concrete evidence and locations; severity is separated from confidence;
@@ -131,10 +131,22 @@ hygiene. Live Claude Code trace testing remains environment-dependent.
 
 `cloud_mock_check.py` exercises `hooks/cloud_infer.py` against a loopback mock server with fake keys (no network; live behaviour is the user-run `cloud_infer.py smoke`).
 
+## 1.8.0 agentctl
+
+`agentctl_check.py` exercises `tools/agentctl.py` offline (mock server, fake keys, temp dirs; no live calls).
+
+## 1.10.0 milestones
+
+`milestone_check.py` exercises the milestone/work-package layer offline in temp projects: schema 3 seed and migration,
+`new --kind milestone` flags, `wp-check`, `wp-ready`, `wp-set`, `roadmap`, `finish Mn`, the `vault_guard.py` path and
+subcommand allowance, and the `agent_guard.py` vault-keeper cap (16) and ops (`roadmap|plan|wave`). Run with
+`py -3 -B evals/milestone_check.py`. `runtime_contracts.py` and `structural_check.py` also pin VERSION 1.10.0, the
+schema 3 seed set (adds `ROADMAP.md`), and the shared tone line in `CLAUDE.md` and every agent.
+
 ## 1.6.0 upgrader and context size
 
 `kit_upgrade_check.py` tests `tools/kit_upgrade.py` offline in temporary directories. `structural_check.py` asserts that
-always-loaded context (CLAUDE.md + unscoped rules) stays within 12,000 chars.
+always-loaded context (CLAUDE.md + unscoped rules) stays within 8,000 bytes.
 
 ## 1.5.0 project-vault focus
 

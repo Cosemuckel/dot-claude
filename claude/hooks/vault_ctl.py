@@ -15,11 +15,17 @@ Isolation guarantees:
   the context line they emit.
 
 Subcommands: ensure, status, diff, commit, log, open, next-id, new, tracker, queue, log-event, suggest,
-session-start, prompt-check.
+wp-check, wp-ready, wp-set, roadmap, finish, session-start, prompt-check.
 
 Schema 2 (this file's notes layer): optional note fields `depends_on`, `priority`, `milestone`, `write_scope`;
 status `queued`; an append-only `events/events.jsonl`; a derived (never stored) ready/waiting queue; a
 `.vault-schema` marker. Schema 1 notes stay valid because every new field is optional.
+
+Schema 3 adds Milestones (`milestones/M<n>-slug.md`, each holding a `## WPs` work-package table) and a root
+`ROADMAP.md` with a generated block. Milestone ids are `M<n>` (normal series M1.., fix/perf series M1000..); work
+package ids are `WP<n>`, globally `M3.WP2`. `wp-check` validates the table and writes the `## Graph` block, `wp-ready`
+lists startable WPs (dependencies done, write scopes disjoint), `wp-set` records WP status, `roadmap` regenerates the
+roadmap block, `finish` closes a milestone and completes a T/I parent once all of its milestones are closed.
 """
 from __future__ import annotations
 
@@ -57,7 +63,32 @@ RESUME_STATUSES = {"in-progress", "paused"}
 TRACKER_START = "<!-- tracker:start -->"
 TRACKER_END = "<!-- tracker:end -->"
 SCHEMA_FILE = ".vault-schema"
-VAULT_SCHEMA_VERSION = 2
+VAULT_SCHEMA_VERSION = 3
+MILESTONES_DIR = "milestones"
+ROADMAP_PATH = "ROADMAP.md"
+ROADMAP_START = "<!-- roadmap:start -->"
+ROADMAP_END = "<!-- roadmap:end -->"
+GRAPH_START = "<!-- graph:start -->"
+GRAPH_END = "<!-- graph:end -->"
+ROADMAP_SEED = (
+    "# Roadmap\n\n"
+    "Milestones and their dependencies. Write your own notes outside the generated block; Claude regenerates only\n"
+    "the region between the markers.\n\n"
+    f"{ROADMAP_START}\n{ROADMAP_END}\n"
+)
+M_ID = re.compile(r"M[1-9]\d*")
+WP_ID = re.compile(r"WP[1-9]\d*")
+M_FIX_BASE = 1000  # ids below are the normal series (build/audit); ids from here up are fix/perf
+M_STATUSES = ("planned", "in-progress", "blocked", "done", "dropped")
+M_TYPES = ("build", "audit", "perf", "fix")
+M_DISSECTED = ("no", "yes")
+WP_KINDS = ("build", "review", "read")
+WP_DEPTHS = ("surface", "full")
+WP_STATUSES = ("todo", "running", "done", "blocked", "dropped")
+WP_COLUMNS = 8
+WP_TITLE_MAX = 60
+WP_CALLS_MAX = 6
+WP_TABLE_HEADER = "| WP | title | kind | depth | deps | scope | calls | status |\n|---|---|---|---|---|---|---|---|\n"
 EVENTS_PATH = "events/events.jsonl"
 QUEUE_VIEW_PATH = "views/queue.md"
 QUEUE_START = "<!-- queue:start -->"
@@ -206,7 +237,9 @@ def _write_seed_files(vault: Path, fresh: bool = True) -> None:
     if fresh:
         if not (vault / SCHEMA_FILE).exists():
             _write_text(vault / SCHEMA_FILE, f"{VAULT_SCHEMA_VERSION}\n")
-        for folder in ("events", "views"):
+        if not (vault / ROADMAP_PATH).exists():
+            _write_text(vault / ROADMAP_PATH, ROADMAP_SEED)
+        for folder in ("events", "views", MILESTONES_DIR):
             (vault / folder).mkdir(exist_ok=True)
 
 
@@ -334,7 +367,8 @@ def ensure(project: Path) -> dict[str, Any]:
 
 
 def migrate_vault(project: Path) -> str:
-    """Lazy schema 1 -> 2 upgrade: add the version marker and the `events/` and `views/` folders only.
+    """Lazy upgrade to the current schema: add the version marker, the `events/`, `views/`, and `milestones/`
+    folders, and `ROADMAP.md` when missing; no existing note is rewritten.
 
     Returns `current`, `applied`, or `deferred: <reason>`. Deferred while the vault holds uncommitted edits so the
     migration commit can never swallow user changes into Claude's history; it runs once the vault is clean.
@@ -351,7 +385,9 @@ def migrate_vault(project: Path) -> str:
         if _git_dirty(vault) if mode == "git" else _plain_dirty(vault)[0]:
             return "deferred: vault has uncommitted edits"
         _write_text(vault / SCHEMA_FILE, f"{VAULT_SCHEMA_VERSION}\n")
-        for folder in ("events", "views"):
+        if not (vault / ROADMAP_PATH).exists():
+            _write_text(vault / ROADMAP_PATH, ROADMAP_SEED)
+        for folder in ("events", "views", MILESTONES_DIR):
             (vault / folder).mkdir(exist_ok=True)
         if mode == "git":
             _commit_all(vault, MIGRATION_MESSAGE)
@@ -829,6 +865,7 @@ def open_items(project: Path) -> dict[str, Any]:
         ],
         "inbox_unprocessed": _inbox_unprocessed(vault_path(project)),
         "resume": [n["id"] for n in open_notes if n["status"] in RESUME_STATUSES],
+        "next_milestone": next_milestone(vault_path(project)),
     }
 
 
@@ -1342,6 +1379,661 @@ def write_tracker(project: Path) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------------------
+# milestones and work packages (schema 3)
+# --------------------------------------------------------------------------------------
+
+def _m_num(mid: str) -> int:
+    return int(mid[1:]) if M_ID.fullmatch(mid) else 10 ** 9
+
+
+def _wp_num(row: dict[str, Any]) -> int:
+    return int(row["id"][2:]) if WP_ID.fullmatch(row["id"]) else 10 ** 9
+
+
+def _split_lines(text: str) -> list[str]:
+    return text.replace("\r\n", "\n").rstrip("\n").split("\n")
+
+
+def _join_lines(lines: list[str]) -> str:
+    return "\n".join(lines) + "\n"
+
+
+def _section_bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
+    """(heading index, index after the section) of the `## ` section named `heading`, or None."""
+    for index, line in enumerate(lines):
+        if line.strip() == heading:
+            end = index + 1
+            while end < len(lines) and not lines[end].startswith("## "):
+                end += 1
+            return index, end
+    return None
+
+
+def _replace_section_body(text: str, heading: str, body: list[str]) -> str:
+    lines = _split_lines(text)
+    bounds = _section_bounds(lines, heading)
+    if bounds is not None:
+        lines[bounds[0] + 1:bounds[1]] = body
+    else:
+        anchor = _section_bounds(lines, "## User")
+        if anchor is not None:
+            lines[anchor[0]:anchor[0]] = [heading] + body
+        else:
+            lines += [heading] + body
+    return _join_lines(lines)
+
+
+def _append_to_section(text: str, heading: str, line: str) -> str:
+    lines = _split_lines(text)
+    bounds = _section_bounds(lines, heading)
+    if bounds is None:
+        lines += [heading, line]
+    else:
+        end = bounds[1]
+        while end - 1 > bounds[0] and not lines[end - 1].strip():
+            end -= 1
+        lines.insert(end, line)
+    return _join_lines(lines)
+
+
+def _set_frontmatter(text: str, key: str, value: str) -> str:
+    """Set one single-line frontmatter field, adding it before the closing `---` when absent."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        raise VaultError("note has no frontmatter")
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise VaultError("note frontmatter is not terminated")
+    new_line = f"{key}: {value}".rstrip()
+    for index in range(1, end):
+        if re.match(rf"^{re.escape(key)}:", lines[index]):
+            lines[index] = new_line
+            return "\n".join(lines)
+    lines.insert(end, new_line)
+    return "\n".join(lines)
+
+
+def _split_cell_list(cell: str) -> list[str]:
+    return [] if cell in {"", "-"} else [part.strip() for part in cell.split(",") if part.strip()]
+
+
+def _parse_wp_table(text: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """Rows of the `## WPs` table plus format errors. Header and separator rows are skipped."""
+    lines = _split_lines(text)
+    bounds = _section_bounds(lines, "## WPs")
+    if bounds is None:
+        return [], ["missing `## WPs` section"]
+    rows: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for number, line in enumerate(lines[bounds[0] + 1:bounds[1]], start=bounds[0] + 2):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            continue
+        body = stripped[1:]
+        if body.endswith("|"):
+            body = body[:-1]
+        cells = [cell.strip() for cell in body.split("|")]
+        if cells[0].lower() == "wp" or all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            continue
+        if len(cells) != WP_COLUMNS:
+            errors.append(f"line {number}: WP row has {len(cells)} columns, expected {WP_COLUMNS} "
+                          "(WP | title | kind | depth | deps | scope | calls | status)")
+            continue
+        rows.append({"id": cells[0], "title": cells[1], "kind": cells[2], "depth": cells[3],
+                     "deps": _split_cell_list(cells[4]), "scope_entries": _split_cell_list(cells[5]),
+                     "scope": [_clean_scope(e) for e in _split_cell_list(cells[5])],
+                     "calls_raw": cells[6], "status": cells[7], "line": number})
+    return rows, errors
+
+
+def _read_milestones(vault: Path) -> list[dict[str, Any]]:
+    directory = vault / MILESTONES_DIR
+    result: list[dict[str, Any]] = []
+    if _is_link(vault) or not directory.is_dir() or _is_link(directory):
+        return result
+    for path in sorted(directory.glob("*.md")):
+        if _is_link(path) or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        meta = parse_frontmatter(text)
+        rows, parse_errors = _parse_wp_table(text)
+        result.append({
+            "stem": path.stem, "path": path, "id": meta.get("id") or path.stem.split("-")[0],
+            "title": meta.get("title") or path.stem, "status": meta.get("status") or "planned",
+            "mtype": meta.get("mtype", ""), "dissected": meta.get("dissected") or "no",
+            "parents": _wikilinks(meta.get("parents", "")), "depends_on": _list_field(meta.get("depends_on", "")),
+            "rows": rows, "parse_errors": parse_errors, "text": text,
+        })
+    return result
+
+
+def _find_milestone(milestones: list[dict[str, Any]], mid: str) -> dict[str, Any]:
+    if not M_ID.fullmatch(mid):
+        raise VaultError(f"{mid!r} is not a milestone id (expected M<n> with n >= 1, e.g. M3)")
+    found = [m for m in milestones if m["id"] == mid]
+    if not found:
+        raise VaultError(f"milestone {mid} not found in {MILESTONES_DIR}/")
+    if len(found) > 1:
+        raise VaultError(f"milestone id {mid} is used by several files: " + ", ".join(m["stem"] for m in found))
+    return found[0]
+
+
+def _validate_milestone(m: dict[str, Any], milestones: list[dict[str, Any]]) -> list[str]:
+    """Specific, actionable problems of one milestone and its WP table; an empty list means valid."""
+    mid = m["id"]
+    errors: list[str] = []
+    ids = {x["id"] for x in milestones}
+    if not M_ID.fullmatch(mid):
+        errors.append(f"{m['stem']}: id {mid!r} must match M<n> with n >= 1 and no zero padding (e.g. M3)")
+    else:
+        if not (m["stem"] == mid or m["stem"].startswith(mid + "-")):
+            errors.append(f"{mid}: file name {m['stem']}.md must start with '{mid}-'")
+        if sum(1 for x in milestones if x["id"] == mid) > 1:
+            errors.append(f"{mid}: id is used by more than one file in {MILESTONES_DIR}/")
+        if m["mtype"] in M_TYPES:
+            if int(mid[1:]) < M_FIX_BASE and m["mtype"] not in {"build", "audit"}:
+                errors.append(f"{mid}: ids below M{M_FIX_BASE} are the normal series, so mtype must be build or audit "
+                              f"(got {m['mtype']}); fix and perf milestones use ids M{M_FIX_BASE} and up")
+            elif int(mid[1:]) >= M_FIX_BASE and m["mtype"] not in {"perf", "fix"}:
+                errors.append(f"{mid}: ids from M{M_FIX_BASE} up are the fix/perf series, so mtype must be perf or fix "
+                              f"(got {m['mtype']})")
+    if m["mtype"] not in M_TYPES:
+        errors.append(f"{mid}: mtype {m['mtype']!r} must be one of: " + ", ".join(M_TYPES))
+    if m["status"] not in M_STATUSES:
+        errors.append(f"{mid}: status {m['status']!r} must be one of: " + ", ".join(M_STATUSES))
+    if m["dissected"] not in M_DISSECTED:
+        errors.append(f"{mid}: dissected {m['dissected']!r} must be no or yes")
+    for dep in m["depends_on"]:
+        if not M_ID.fullmatch(dep):
+            errors.append(f"{mid}: depends_on entry {dep!r} is not a milestone id (expected M<n>)")
+        elif dep == mid:
+            errors.append(f"{mid}: depends_on lists itself")
+        elif dep not in ids:
+            errors.append(f"{mid}: depends_on unknown milestone {dep}")
+    for group in _find_cycles({x["id"]: x["depends_on"] for x in milestones}):
+        if mid in group:
+            errors.append(f"{mid}: milestone dependency cycle: " + " -> ".join(group + group[:1]))
+    errors += [f"{mid}: {problem}" for problem in m["parse_errors"]]
+    errors += _validate_wps(m)
+    return errors
+
+
+def _validate_wps(m: dict[str, Any]) -> list[str]:
+    mid = m["id"]
+    rows = m["rows"]
+    errors: list[str] = []
+    if not rows and not m["parse_errors"]:
+        return [f"{mid}: the `## WPs` table has no rows"]
+    seen: set[str] = set()
+    valid_ids: set[str] = set()
+    for row in rows:
+        wid = row["id"]
+        tag = f"{mid}.{wid}"
+        if not WP_ID.fullmatch(wid):
+            errors.append(f"{mid}: WP id {wid!r} (line {row['line']}) must match WP<n> with n >= 1 and no zero padding")
+        elif wid in seen:
+            errors.append(f"{mid}: duplicate WP id {wid} (line {row['line']})")
+        else:
+            valid_ids.add(wid)
+        seen.add(wid)
+        if not row["title"] or len(row["title"]) > WP_TITLE_MAX:
+            errors.append(f"{tag}: title must be 1-{WP_TITLE_MAX} characters (got {len(row['title'])})")
+        if row["kind"] not in WP_KINDS:
+            errors.append(f"{tag}: kind {row['kind']!r} must be one of: " + ", ".join(WP_KINDS))
+        if row["depth"] not in WP_DEPTHS:
+            errors.append(f"{tag}: depth {row['depth']!r} must be one of: " + ", ".join(WP_DEPTHS))
+        if row["kind"] == "build" and row["depth"] != "surface":
+            errors.append(f"{tag}: a build WP must have depth surface (got {row['depth']}); only review/read WPs use full")
+        if row["status"] not in WP_STATUSES:
+            errors.append(f"{tag}: status {row['status']!r} must be one of: " + ", ".join(WP_STATUSES))
+        if not re.fullmatch(r"[1-9]\d*", row["calls_raw"]) or int(row["calls_raw"]) > WP_CALLS_MAX:
+            errors.append(f"{tag}: calls {row['calls_raw']!r} must be an integer from 1 to {WP_CALLS_MAX}")
+        for dep in row["deps"]:
+            if not WP_ID.fullmatch(dep):
+                errors.append(f"{tag}: deps entry {dep!r} must be a WP id (WP<n>), or '-' for none")
+        for entry, scope in zip(row["scope_entries"], row["scope"]):
+            if (".." in scope.split("/") or re.match(r"^[A-Za-z]:", entry) or entry.startswith(("/", "\\"))
+                    or not re.fullmatch(r"[\w.@+\-/]+", scope)):
+                errors.append(f"{tag}: scope entry {entry!r} must be a relative path prefix of plain characters, or '-'")
+    structural = False
+    for row in rows:
+        for dep in row["deps"]:
+            if not WP_ID.fullmatch(dep):
+                structural = True
+            elif dep == row["id"]:
+                errors.append(f"{mid}.{row['id']}: depends on itself")
+                structural = True
+            elif dep not in valid_ids:
+                errors.append(f"{mid}.{row['id']}: depends on unknown WP {dep}")
+                structural = True
+    graph = {r["id"]: [d for d in r["deps"] if d in valid_ids and d != r["id"]] for r in rows if r["id"] in valid_ids}
+    for group in _find_cycles(graph):
+        errors.append(f"{mid}: WP dependency cycle: " + " -> ".join(group + group[:1]))
+        structural = True
+    if structural or len(valid_ids) != len(rows) or not rows:
+        return errors
+    if m["mtype"] == "audit":
+        if not any(r["kind"] == "review" and r["depth"] == "full" for r in rows):
+            errors.append(f"{mid}: an audit milestone needs at least one review WP with depth full")
+    elif m["mtype"] in {"build", "perf", "fix"}:
+        depended_on = {d for r in rows for d in r["deps"]}
+        sinks = [r for r in rows if r["id"] not in depended_on]
+        if len(sinks) != 1:
+            errors.append(f"{mid}: expected exactly one final WP that nothing depends on, found {len(sinks)} "
+                          f"({', '.join(r['id'] for r in sinks)}); end the graph in a single review/full WP "
+                          "that depends on every build WP")
+        else:
+            final = sinks[0]
+            if final["kind"] != "review" or final["depth"] != "full":
+                errors.append(f"{mid}.{final['id']}: the final WP must be kind review with depth full "
+                              f"(got {final['kind']}/{final['depth']})")
+            by_id = {r["id"]: r for r in rows}
+            ancestors: set[str] = set()
+            stack = list(final["deps"])
+            while stack:
+                node = stack.pop()
+                if node not in ancestors:
+                    ancestors.add(node)
+                    stack.extend(by_id[node]["deps"])
+            missing = [r["id"] for r in rows if r["id"] != final["id"] and r["id"] not in ancestors]
+            if missing:
+                errors.append(f"{mid}.{final['id']}: the final review must depend (directly or transitively) on every "
+                              "other WP; missing: " + ", ".join(missing))
+    return errors
+
+
+def _render_graph_block(rows: list[dict[str, Any]]) -> list[str]:
+    """Deterministic Mermaid block for a WP table (prerequisite --> dependent); same rows give identical lines."""
+    def node(wp_id: str) -> str:
+        return re.sub(r"\W", "_", wp_id)
+
+    ordered = sorted(rows, key=lambda r: (_wp_num(r), r["id"]))
+    known = {r["id"] for r in ordered}
+    lines = [GRAPH_START, "```mermaid", "flowchart TD"]
+    if not ordered:
+        lines.append('  empty["no WPs"]')
+    for row in ordered:
+        label = re.sub(r"[^A-Za-z0-9 ._:/-]", "", row["title"])[:40].strip()
+        lines.append(f'  {node(row["id"])}["{row["id"]} {label} ({row["kind"]}/{row["depth"]}, {row["status"]})"]')
+    for row in ordered:
+        for dep in dict.fromkeys(row["deps"]):
+            if dep in known:
+                lines.append(f"  {node(dep)} --> {node(row['id'])}")
+    lines += ["```", GRAPH_END]
+    return lines
+
+
+def _with_graph(text: str) -> str:
+    rows, _ = _parse_wp_table(text)
+    return _replace_section_body(text, "## Graph", _render_graph_block(rows))
+
+
+def _milestone_problems(milestones: list[dict[str, Any]]) -> list[str]:
+    ids = {m["id"] for m in milestones}
+    problems = [f"{m['id']} depends on unknown {d}" for m in milestones for d in m["depends_on"]
+                if M_ID.fullmatch(d) and d not in ids]
+    problems += ["cycle: " + " -> ".join(g + g[:1]) for g in _find_cycles({m["id"]: m["depends_on"] for m in milestones})]
+    return problems
+
+
+def next_milestone(vault: Path) -> dict[str, str] | None:
+    """The in-progress milestone to resume, else the lowest-numbered planned one whose dependencies are all done."""
+    milestones = _read_milestones(vault)
+    status_of = {m["id"]: m["status"] for m in milestones}
+    candidates = [m for m in milestones if m["status"] in {"planned", "in-progress"}
+                  and all(status_of.get(d) == "done" for d in m["depends_on"])]
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda m: (m["status"] != "in-progress", _m_num(m["id"]), m["stem"]))
+    return {"id": best["id"], "status": best["status"], "title": best["title"]}
+
+
+def _next_milestone_id(milestones: list[dict[str, Any]], series: str) -> str:
+    numbers = [int(m["id"][1:]) for m in milestones if M_ID.fullmatch(m["id"])]
+    if series == "fix":
+        return f"M{max([n for n in numbers if n >= M_FIX_BASE], default=M_FIX_BASE - 1) + 1}"
+    following = max([n for n in numbers if n < M_FIX_BASE], default=0) + 1
+    if following >= M_FIX_BASE:
+        raise VaultError(f"the normal milestone series is exhausted (M{M_FIX_BASE - 1} is the last id)")
+    return f"M{following}"
+
+
+def create_milestone(project: Path, title: str, status: str, parents: list[str], series: str, mtype: str,
+                     depends_on: list[str]) -> dict[str, Any]:
+    """Allocate the next id in `series` (normal M1.. or fix M1000..), create `milestones/M<n>-slug.md`, and link it
+    from each parent's `## Children`. Same lock/dirty/commit discipline as `create_note`."""
+    project = Path(project).resolve()
+    vault = vault_path(project)
+    if os.environ.get("CLAUDE_VAULT_DISABLE") == "1":
+        raise VaultError("vault is disabled")
+    mode = vault_mode(project)
+    if mode == "missing":
+        raise VaultError("vault does not exist; run `ensure` first")
+    if status not in M_STATUSES:
+        raise VaultError("milestone --status must be one of: " + ", ".join(M_STATUSES))
+    if series not in {"normal", "fix"}:
+        raise VaultError("--series must be normal or fix")
+    mtype = mtype or ("build" if series == "normal" else "fix")
+    allowed = ("build", "audit") if series == "normal" else ("perf", "fix")
+    if mtype not in allowed:
+        raise VaultError(f"--series {series} accepts --mtype {' or '.join(allowed)} (got {mtype})")
+    clean_title = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", title).split())[:120]
+    if not clean_title:
+        raise VaultError("title (-m) must not be empty")
+    if mode == "git" and _vault_branch(vault) != BRANCH:
+        raise VaultError(f"refusing to create: vault HEAD is not {BRANCH!r}")
+    now = time.strftime("%Y-%m-%dT%H:%M")
+    with _VaultLock(vault / LOCK_NAME, timeout=NEW_LOCK_TIMEOUT):
+        dirty = _git_dirty(vault) if mode == "git" else _plain_dirty(vault)[0]
+        if dirty:
+            raise VaultError("vault has uncommitted changes (" + ", ".join(dirty[:5])
+                             + "); run `commit --actor user` first")
+        parent_stems = _resolve_parents(project, parents)
+        milestones = _read_milestones(vault)
+        known = {m["id"] for m in milestones}
+        dependency_ids = list(dict.fromkeys(depends_on))
+        for dep in dependency_ids:
+            if not M_ID.fullmatch(dep) or dep not in known:
+                raise VaultError(f"--depends-on {dep!r} is not an existing milestone id (M<n>)")
+        mid = _next_milestone_id(milestones, series)
+        folder = vault / MILESTONES_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        if any(folder.glob(f"{mid}-*")) or (folder / f"{mid}.md").exists():
+            raise VaultError(f"id collision on {mid}")
+        stem = f"{mid}-{_slugify(clean_title)}"
+        final = folder / f"{stem}.md"
+        parent_list = ", ".join(f'"[[{p}]]"' for p in parent_stems)
+        dep_list = ", ".join(f'"{d}"' for d in dependency_ids)
+        text = (f"---\ntype: milestone\nid: {mid}\ntitle: {clean_title}\nstatus: {status}\nmtype: {mtype}\n"
+                f"parents: [{parent_list}]\ndepends_on: [{dep_list}]\ndissected: no\ncreated: {now}\n"
+                f"started: {now if status == 'in-progress' else ''}\nfinished:\n---\n"
+                f"## Scope\n## WPs\n{WP_TABLE_HEADER}## Graph\n## User\n## Log\n- {now} created\n")
+        temp = folder / f".{final.name}.tmp-{os.getpid()}"
+        try:
+            with open(temp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _retry_io(lambda: os.replace(temp, final))
+        finally:
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
+        for parent in parent_stems:
+            parent_file = _find_note_file(vault, parent)
+            if parent_file is not None:
+                parent_text = parent_file.read_text(encoding="utf-8", errors="replace")
+                _write_text(parent_file, _append_to_section(parent_text, "## Children", f"- [[{stem}]]"))
+        _append_event(vault, mid, "created", "claude", "", status, clean_title)
+        write_tracker(project)
+        if mode == "git":
+            _, commit_ref = _commit_all(vault, f"claude(new): {mid} {clean_title}"[:300])
+        else:
+            _write_manifest(vault)
+            commit_ref = "no-git-synced"
+    return {"id": mid, "path": final.relative_to(vault).as_posix(), "commit": commit_ref}
+
+
+def wp_check(project: Path, mid: str, write: bool) -> dict[str, Any]:
+    """Validate one milestone; with `write` and no errors, regenerate its `## Graph` block (no-op when identical)."""
+    project = Path(project).resolve()
+    vault = vault_path(project)
+    milestones = _read_milestones(vault)
+    milestone = _find_milestone(milestones, mid)
+    errors = _validate_milestone(milestone, milestones)
+    result: dict[str, Any] = {"id": mid, "ok": not errors, "errors": errors, "wps": len(milestone["rows"])}
+    if write and not errors:
+        outcome: list[str] = []
+
+        def mutate(locked_vault: Path) -> None:
+            fresh = _find_milestone(_read_milestones(locked_vault), mid)
+            updated = _with_graph(fresh["text"])
+            if updated == fresh["text"].replace("\r\n", "\n"):
+                outcome.append("unchanged")
+            else:
+                _write_text(fresh["path"], updated)
+                outcome.append("written")
+
+        commit_ref = _write_under_lock(project, f"claude(wp-check): {mid} graph", mutate)
+        result["graph"] = outcome[0]
+        result["commit"] = commit_ref
+    return result
+
+
+def wp_ready(project: Path, mid: str) -> tuple[list[dict[str, Any]], str]:
+    """Startable WPs of a valid milestone: status todo, every dependency done, and a write scope disjoint from every
+    running WP and every earlier startable WP. An empty scope is unknown and therefore runs alone."""
+    milestones = _read_milestones(vault_path(Path(project).resolve()))
+    milestone = _find_milestone(milestones, mid)
+    errors = _validate_milestone(milestone, milestones)
+    if errors:
+        raise VaultError(f"{mid} has {len(errors)} validation error(s); run `wp-check {mid}`. First: {errors[0]}")
+    if milestone["status"] in {"done", "dropped"}:
+        return [], f"{mid} is {milestone['status']}"
+    status_of = {m["id"]: m["status"] for m in milestones}
+    waiting = [d for d in milestone["depends_on"] if status_of.get(d) != "done"]
+    if waiting:
+        return [], f"{mid} waits for milestone(s): " + ", ".join(waiting)
+    rows = sorted(milestone["rows"], key=_wp_num)
+    wp_status = {r["id"]: r["status"] for r in rows}
+    claimed = [r for r in rows if r["status"] == "running"]
+    ready: list[dict[str, Any]] = []
+    for row in rows:
+        if row["status"] != "todo" or any(wp_status[d] != "done" for d in row["deps"]):
+            continue
+        if any(_scopes_overlap(row["scope"], other["scope"]) for other in claimed):
+            continue
+        claimed.append(row)
+        ready.append({"id": f"{mid}.{row['id']}", "wp": row["id"], "title": row["title"], "kind": row["kind"],
+                      "depth": row["depth"], "scope": row["scope"], "calls": int(row["calls_raw"])})
+    return ready, ""
+
+
+def _rewrite_wp_status(text: str, wp_id: str, status: str) -> tuple[str, str]:
+    """Return (new text, previous status) with the last cell of the `wp_id` row replaced; raises when absent."""
+    lines = _split_lines(text)
+    bounds = _section_bounds(lines, "## WPs")
+    if bounds is not None:
+        for index in range(bounds[0] + 1, bounds[1]):
+            stripped = lines[index].strip()
+            if not stripped.startswith("|"):
+                continue
+            body = stripped[1:]
+            if body.endswith("|"):
+                body = body[:-1]
+            cells = [cell.strip() for cell in body.split("|")]
+            if len(cells) == WP_COLUMNS and cells[0] == wp_id:
+                previous = cells[-1]
+                cells[-1] = status
+                lines[index] = "| " + " | ".join(cells) + " |"
+                return _join_lines(lines), previous
+    raise VaultError(f"WP {wp_id} not found in the `## WPs` table")
+
+
+def wp_set(project: Path, targets: list[str], status: str) -> dict[str, Any]:
+    """Set the status of one or more `M<n>.WP<k>` work packages. A planned milestone becomes in-progress when one of
+    its WPs starts running or completes. All targets are validated before any file is written."""
+    if status not in WP_STATUSES:
+        raise VaultError("--status must be one of: " + ", ".join(WP_STATUSES))
+    if not targets:
+        raise VaultError("wp-set needs at least one M<n>.WP<k> id")
+    grouped: dict[str, list[str]] = {}
+    for target in targets:
+        match = re.fullmatch(rf"({M_ID.pattern})\.({WP_ID.pattern})", target)
+        if not match:
+            raise VaultError(f"{target!r} is not a work package id (expected M<n>.WP<k>, e.g. M3.WP2)")
+        if match.group(2) not in grouped.setdefault(match.group(1), []):
+            grouped[match.group(1)].append(match.group(2))
+    changes: list[dict[str, str]] = []
+    now = time.strftime("%Y-%m-%dT%H:%M")
+
+    def mutate(vault: Path) -> None:
+        milestones = _read_milestones(vault)
+        pending: list[tuple[Path, str, list[dict[str, str]]]] = []
+        for mid, wps in grouped.items():
+            milestone = _find_milestone(milestones, mid)
+            if milestone["parse_errors"]:
+                raise VaultError(f"{mid}: {milestone['parse_errors'][0]}")
+            text = milestone["text"].replace("\r\n", "\n")
+            local: list[dict[str, str]] = []
+            for wp in wps:
+                text, previous = _rewrite_wp_status(text, wp, status)
+                local.append({"id": f"{mid}.{wp}", "from": previous, "to": status})
+                text = _append_to_section(text, "## Log", f"- {now} {wp} {status}")
+            if status in {"running", "done"} and milestone["status"] == "planned":
+                text = _set_frontmatter(text, "status", "in-progress")
+                text = _set_frontmatter(text, "started", now)
+                text = text if text.endswith("\n") else text + "\n"
+            pending.append((milestone["path"], _with_graph(text), local))
+        for path, text, local in pending:
+            _write_text(path, text)
+            for change in local:
+                _append_event(vault, change["id"], "wp-status", "claude", change["from"], change["to"],
+                              f"{change['id']} {change['from']} -> {change['to']}")
+            changes.extend(local)
+
+    commit_ref = _write_under_lock(project, f"claude(wp-set): {','.join(targets)} {status}"[:300], mutate)
+    return {"changed": changes, "commit": commit_ref}
+
+
+def _roadmap_cell(text: str) -> str:
+    return _one_line(text, 60).replace("|", "/")
+
+
+def render_roadmap_block(milestones: list[dict[str, Any]]) -> str:
+    """Marker-delimited roadmap block: a Mermaid milestone dependency graph and a status table. Deterministic."""
+    ordered = sorted(milestones, key=lambda m: (_m_num(m["id"]), m["stem"]))
+    shown = ordered[:DIAGRAM_NODE_CAP]
+    known = {m["id"] for m in shown}
+
+    def node(mid: str) -> str:
+        return re.sub(r"\W", "_", mid)
+
+    lines = ["```mermaid", "flowchart LR"]
+    if not shown:
+        lines.append('  empty["no milestones"]')
+    for m in shown:
+        label = re.sub(r"[^A-Za-z0-9 ._:/-]", "", m["title"])[:40].strip()
+        lines.append(f'  {node(m["id"])}["{m["id"]} {label} ({m["status"]})"]')
+    for m in shown:
+        for dep in dict.fromkeys(m["depends_on"]):
+            if dep in known:
+                lines.append(f"  {node(dep)} --> {node(m['id'])}")
+    lines += ["```", "", "| id | title | mtype | status | deps | WPs | sources |", "|---|---|---|---|---|---|---|"]
+    for m in ordered:
+        done = sum(1 for r in m["rows"] if r["status"] == "done")
+        lines.append(f"| [[{m['stem']}]] | {_roadmap_cell(m['title'])} | {m['mtype'] or '-'} | {m['status']} | "
+                     f"{', '.join(m['depends_on']) or '-'} | {done}/{len(m['rows'])} | "
+                     f"{', '.join(f'[[{p}]]' for p in m['parents']) or '-'} |")
+    return f"{ROADMAP_START}\n" + "\n".join(lines) + f"\n{ROADMAP_END}"
+
+
+def _refresh_roadmap(vault: Path, milestones: list[dict[str, Any]]) -> bool:
+    """Regenerate only the marked region of ROADMAP.md; user prose outside it is preserved. True when changed."""
+    target = vault / ROADMAP_PATH
+    existing = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n") if target.exists() else None
+    updated = _splice_block(existing, ROADMAP_START, ROADMAP_END, render_roadmap_block(milestones), "# Roadmap\n")
+    if updated == existing:
+        return False
+    _write_text(target, updated)
+    return True
+
+
+def _sync_parents(project: Path, vault: Path, milestones: list[dict[str, Any]]) -> list[str]:
+    """Mark a task/issue `done` once it has milestones and all of them are done or dropped (at least one done)."""
+    completed: list[str] = []
+    now = time.strftime("%Y-%m-%dT%H:%M")
+    for note in load_notes(project):
+        if note["status"] in DONE_STATUSES:
+            continue
+        children = [m for m in milestones if any(p == note["stem"] or _id_token(p) == note["id"] for p in m["parents"])]
+        if not children or any(m["status"] not in DONE_STATUSES for m in children) \
+                or not any(m["status"] == "done" for m in children):
+            continue
+        path = _find_note_file(vault, note["stem"])
+        if path is None:
+            continue
+        text = _set_frontmatter(path.read_text(encoding="utf-8", errors="replace"), "status", "done")
+        text = _set_frontmatter(text, "finished", now)
+        _write_text(path, _append_to_section(text, "## Log", f"- {now} done (all milestones done)"))
+        _append_event(vault, note["id"], "completed", "claude", note["status"], "done", "all milestones done")
+        completed.append(note["id"])
+    if completed:
+        write_tracker(project)
+    return completed
+
+
+def roadmap_report(project: Path, write: bool) -> dict[str, Any]:
+    """Milestone summary; `write` also regenerates the ROADMAP.md block and completes fully finished parents."""
+    project = Path(project).resolve()
+    vault = vault_path(project)
+    milestones = _read_milestones(vault)
+    report: dict[str, Any] = {
+        "milestones": [{"id": m["id"], "status": m["status"], "mtype": m["mtype"],
+                        "wps": f"{sum(1 for r in m['rows'] if r['status'] == 'done')}/{len(m['rows'])}"}
+                       for m in sorted(milestones, key=lambda m: (_m_num(m["id"]), m["stem"]))],
+        "next": next_milestone(vault),
+        "problems": _milestone_problems(milestones)[:QUEUE_PROBLEM_CAP],
+    }
+    if write:
+        outcome: dict[str, Any] = {}
+
+        def mutate(locked_vault: Path) -> None:
+            fresh = _read_milestones(locked_vault)
+            outcome["changed"] = _refresh_roadmap(locked_vault, fresh)
+            outcome["parents_done"] = _sync_parents(project, locked_vault, fresh)
+
+        report["commit"] = _write_under_lock(project, "claude(roadmap): refresh roadmap", mutate)
+        report["roadmap"] = ROADMAP_PATH
+        report["written"] = outcome["changed"]
+        report["parents_done"] = outcome["parents_done"]
+    return report
+
+
+def finish_milestone(project: Path, mid: str, status: str) -> dict[str, Any]:
+    """Close a milestone as `done` (valid table, every WP done or dropped, and the final review WP done) or `dropped`;
+    then refresh ROADMAP.md and complete any parent whose milestones are all closed."""
+    project = Path(project).resolve()
+    if status not in {"done", "dropped"}:
+        raise VaultError("finish --status must be done or dropped")
+    outcome: dict[str, Any] = {}
+    now = time.strftime("%Y-%m-%dT%H:%M")
+
+    def mutate(vault: Path) -> None:
+        milestones = _read_milestones(vault)
+        milestone = _find_milestone(milestones, mid)
+        previous = milestone["status"]
+        if previous in DONE_STATUSES:
+            raise VaultError(f"{mid} is already {previous}")
+        if status == "done":
+            errors = _validate_milestone(milestone, milestones)
+            if errors:
+                raise VaultError(f"{mid} is not valid ({len(errors)} error(s)); run `wp-check {mid}`. First: {errors[0]}")
+            open_wps = [r["id"] for r in milestone["rows"] if r["status"] not in {"done", "dropped"}]
+            if open_wps:
+                raise VaultError(f"{mid} cannot be done while WPs are open: " + ", ".join(open_wps))
+            depended_on = {d for r in milestone["rows"] for d in r["deps"]}
+            finals = [r for r in milestone["rows"] if r["kind"] == "review" and r["depth"] == "full"
+                      and (r["id"] not in depended_on or milestone["mtype"] == "audit")]
+            if not any(r["status"] == "done" for r in finals):
+                raise VaultError(f"{mid} cannot be done until its final review/full WP is done (verification PASS)")
+        text = _set_frontmatter(milestone["text"], "status", status)
+        text = _set_frontmatter(text, "finished", now)
+        text = _append_to_section(text, "## Log", f"- {now} {status}")
+        _write_text(milestone["path"], text)
+        _append_event(vault, mid, "completed" if status == "done" else "dropped", "claude", previous, status,
+                      f"{mid} {status}")
+        fresh = _read_milestones(vault)
+        _refresh_roadmap(vault, fresh)
+        outcome["parents_done"] = _sync_parents(project, vault, fresh)
+
+    commit_ref = _write_under_lock(project, f"claude(finish): {mid} {status}", mutate)
+    return {"id": mid, "status": status, "parents_done": outcome.get("parents_done", []), "commit": commit_ref}
+
+
+# --------------------------------------------------------------------------------------
 # hook entry points (always exit 0)
 # --------------------------------------------------------------------------------------
 
@@ -1374,6 +2066,9 @@ def build_session_start(project: Path) -> str:
         lines.append(f"OPEN: {item['id']} {item['status']} {item['title']} (parents: {parents})")
     if len(items) > OPEN_LINE_CAP:
         lines.append(f"OPEN: ... +{len(items) - OPEN_LINE_CAP} more")
+    upcoming = summary.get("next_milestone")
+    if upcoming:
+        lines.append(f"NEXT-M: {upcoming['id']} {upcoming['status']} {upcoming['title']}")
     return "\n".join(lines)
 
 
@@ -1443,9 +2138,13 @@ def _build_parser() -> argparse.ArgumentParser:
     id_p = add("next-id")
     id_p.add_argument("kind", choices=["issue", "task"])
     new_p = add("new")
-    new_p.add_argument("--kind", required=True, choices=["issue", "task"])
+    new_p.add_argument("--kind", required=True, choices=["issue", "task", "milestone"])
     new_p.add_argument("-m", "--title", required=True, help="note title")
-    new_p.add_argument("--status", default="in-progress", choices=list(STATUSES))
+    new_p.add_argument("--status", default=None, choices=list(STATUSES),
+                       help="default in-progress (planned for a milestone)")
+    new_p.add_argument("--series", default="normal", choices=["normal", "fix"],
+                       help="milestone id series: normal (M1..) or fix (M1000..)")
+    new_p.add_argument("--mtype", default=None, choices=list(M_TYPES), help="milestone type")
     new_p.add_argument("--parent", action="append", default=[], help="parent note id or file stem (repeatable)")
     new_p.add_argument("--source", default="claude", choices=["claude", "user"])
     new_p.add_argument("--depends-on", type=_csv, default=[], help="comma-separated prerequisite note ids")
@@ -1465,6 +2164,19 @@ def _build_parser() -> argparse.ArgumentParser:
     suggest_p = add("suggest")
     suggest_p.add_argument("note_id", help="note id such as T-0007 (optionally with its slug)")
     suggest_p.add_argument("--task", default="all", help="classify, summarize, title, or all (default)")
+    check_p = add("wp-check")
+    check_p.add_argument("milestone", help="milestone id such as M3")
+    check_p.add_argument("--write", action="store_true", help="write the generated ## Graph block when valid")
+    ready_p = add("wp-ready")
+    ready_p.add_argument("milestone", help="milestone id such as M3")
+    set_p = add("wp-set")
+    set_p.add_argument("targets", type=_csv, help="comma-separated work package ids such as M3.WP1,M3.WP2")
+    set_p.add_argument("--status", required=True, choices=list(WP_STATUSES))
+    roadmap_p = add("roadmap")
+    roadmap_p.add_argument("--write", action="store_true", help="regenerate the marked region of ROADMAP.md")
+    finish_p = add("finish")
+    finish_p.add_argument("milestone", help="milestone id such as M3")
+    finish_p.add_argument("--status", default="done", choices=["done", "dropped"])
     add("session-start")
     add("prompt-check")
     return parser
@@ -1502,10 +2214,36 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(open_items(project)))
         elif args.command == "next-id":
             print(next_id(project, args.kind))
+        elif args.command == "new" and args.kind == "milestone":
+            if args.priority or args.milestone or args.write_scope:
+                raise VaultError("--priority, --milestone, and --write-scope do not apply to --kind milestone")
+            print(json.dumps(create_milestone(
+                project, args.title, args.status or "planned", args.parent, args.series, args.mtype or "",
+                args.depends_on)))
         elif args.command == "new":
             print(json.dumps(create_note(
-                project, args.kind, args.title, args.status, args.parent, args.source, depends_on=args.depends_on,
-                priority=args.priority or "", milestone=args.milestone, write_scope=args.write_scope)))
+                project, args.kind, args.title, args.status or "in-progress", args.parent, args.source,
+                depends_on=args.depends_on, priority=args.priority or "", milestone=args.milestone,
+                write_scope=args.write_scope)))
+        elif args.command == "wp-check":
+            result = wp_check(project, args.milestone, args.write)
+            print(json.dumps(result))
+            if not result["ok"]:
+                print(f"vault_ctl wp-check failed: {len(result['errors'])} error(s)", file=sys.stderr)
+                for problem in result["errors"]:
+                    print(f"  - {problem}", file=sys.stderr)
+                return 1
+        elif args.command == "wp-ready":
+            ready, note = wp_ready(project, args.milestone)
+            print(json.dumps(ready))
+            if note:
+                print(f"vault_ctl wp-ready: {note}", file=sys.stderr)
+        elif args.command == "wp-set":
+            print(json.dumps(wp_set(project, args.targets, args.status)))
+        elif args.command == "roadmap":
+            print(json.dumps(roadmap_report(project, args.write)))
+        elif args.command == "finish":
+            print(json.dumps(finish_milestone(project, args.milestone, args.status)))
         elif args.command == "tracker":
             print(json.dumps(write_tracker(project)))
         elif args.command == "queue":

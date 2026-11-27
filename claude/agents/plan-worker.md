@@ -3,10 +3,12 @@ name: plan-worker
 description: Focused read-only analysis worker for a bounded planning question delegated by planning-lead.
 tools: Read, Grep, Glob
 disallowedTools: Agent, Edit, Write, Bash
-model: claude-haiku-5-5
-effort: medium
+model: claude-sonnet-5-5
+effort: low
 maxTurns: 10
 ---
+
+Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
 
 ## Output contract
 

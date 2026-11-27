@@ -135,7 +135,7 @@ def check_capability_boundaries() -> None:
     if str(agent("orchestrator").get("tools", "")) != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)":
         errors.append("orchestrator is not restricted to approved Agent dispatch only")
     orch_text = (AGENTS / "orchestrator.md").read_text(encoding="utf-8").lower()
-    if "sole permitted tool" not in orch_text or "repository files or inspect project contents" not in orch_text:
+    if "only permitted tool" not in orch_text or "runs inside an agent" not in orch_text:
         errors.append("orchestrator agent-only boundary is not explicit")
     if tools_for("micro-reader") != {"Read", "Grep", "Glob"}:
         errors.append("micro-reader capability drifted")
@@ -150,18 +150,32 @@ def check_capability_boundaries() -> None:
 
 def check_watchdogs(settings: dict) -> None:
     hooks = settings.get("hooks", {})
-    prompt_count = 0
+    prompt_groups = []
     for group, entries in hooks.items():
         for entry in entries:
             for hook in entry.get("hooks", []):
                 if hook.get("type") == "prompt":
-                    prompt_count += 1
+                    prompt_groups.append(group)
                     if hook.get("model") != "claude-haiku-5-5":
                         errors.append(f"{group} prompt watchdog model drifted from claude-haiku-5-5")
                     if "$ARGUMENTS" not in hook.get("prompt", ""):
                         errors.append(f"{group} prompt watchdog does not inspect $ARGUMENTS")
-    if prompt_count != 3:
-        errors.append(f"expected three semantic prompt watchdogs, got {prompt_count}")
+    # 1.9.0: the Bash cost-watchdog and Agent proportionality prompt hooks were removed (the latter is now
+    # enforced deterministically by agent_guard.py); only the SubagentStop completion review remains.
+    if prompt_groups != ["SubagentStop"]:
+        errors.append(f"expected exactly one prompt hook (SubagentStop), got {prompt_groups}")
+    for group in ("PreToolUse",):
+        for entry in hooks.get(group, []):
+            if entry.get("matcher") == "Bash":
+                errors.append("removed Bash cost-watchdog matcher is back in PreToolUse")
+            if entry.get("matcher") == "Agent" and any(h.get("type") == "prompt" for h in entry.get("hooks", [])):
+                errors.append("Agent PreToolUse must not carry a prompt hook (proportionality is deterministic)")
+    all_command_refs = " ".join(
+        hook_ref(h) for entries in hooks.values() for e in entries for h in e.get("hooks", []) if h.get("type") == "command"
+    )
+    for script in ("agent_guard.py", "vault_ctl.py", "vault_guard.py", "stop_guard.py"):
+        if script not in all_command_refs:
+            errors.append(f"deterministic hook {script} is not wired in settings.json")
     agent_entry = next((e for e in hooks.get("PreToolUse", []) if e.get("matcher") == "Agent"), None)
     if not agent_entry or not any(h.get("type") == "command" and "agent_guard.py" in hook_ref(h) for h in agent_entry.get("hooks", [])):
         errors.append("Agent PreToolUse hook lacks deterministic guard")
@@ -229,6 +243,23 @@ def check_runtime_guard() -> None:
     ok, _, state = guard.evaluate_agent_call(payload("orchestrator", "planning-lead", before=11), state)
     if not ok or state.get("consumed") != 2:
         errors.append("guard failed to account for a second valid accepted Agent call")
+    # TRIVIAL/SMALL hard-block research-lead and planning-lead; MODERATE/COMPLEX still allow them.
+    for cls, total in (("TRIVIAL", 4), ("SMALL", 6)):
+        for stage in ("research-lead", "planning-lead"):
+            ok, reason, _ = guard.evaluate_agent_call(payload("orchestrator", stage, cls, total), None)
+            if ok or stage not in reason:
+                errors.append(f"guard failed to block {cls} -> {stage} (got ok={ok}, reason={reason!r})")
+        ok, _, _ = guard.evaluate_agent_call(payload("orchestrator", "implementation-lead", cls, total), None)
+        if not ok:
+            errors.append(f"guard rejected {cls} -> implementation-lead")
+        ok, _, _ = guard.evaluate_agent_call(payload("orchestrator", "micro-reader", cls, total), None)
+        if not ok:
+            errors.append(f"guard rejected {cls} -> micro-reader")
+    for cls, total in (("MODERATE", 12), ("COMPLEX", 24)):
+        for stage in ("research-lead", "planning-lead"):
+            ok, reason, _ = guard.evaluate_agent_call(payload("orchestrator", stage, cls, total), None)
+            if not ok:
+                errors.append(f"guard rejected {cls} -> {stage}: {reason}")
     # Lead cannot spawn sibling stage.
     ok, reason, _ = guard.evaluate_agent_call(payload("research-lead", "planning-lead"), None)
     if ok or "cannot spawn" not in reason:
@@ -302,7 +333,13 @@ def check_vault_guard() -> None:
         ok, _, _ = guard.evaluate_agent_call(vault_agent_payload("orchestrator", bad), None)
         if ok:
             errors.append(f"agent guard accepted a vault-keeper call without a valid VAULT OP header: {bad!r}")
-    # Cap of 8 per prompt.
+    # Cap of 16 per prompt (1.10.0: milestone waves need more keeper calls).
+    if guard.VAULT_CALL_CAP != 16:
+        errors.append(f"VAULT_CALL_CAP should be 16, got {guard.VAULT_CALL_CAP}")
+    for op in ("sync", "begin", "update", "finish", "roadmap", "plan", "wave"):
+        ok, reason, _ = guard.evaluate_agent_call(vault_agent_payload("orchestrator", f"VAULT OP: {op}"), None)
+        if not ok:
+            errors.append(f"agent guard rejected VAULT OP: {op}: {reason}")
     state = None
     for i in range(guard.VAULT_CALL_CAP):
         ok, _, state = guard.evaluate_agent_call(vault_agent_payload("orchestrator", "VAULT OP: update"), state)
@@ -312,7 +349,7 @@ def check_vault_guard() -> None:
     else:
         ok, _, _ = guard.evaluate_agent_call(vault_agent_payload("orchestrator", "VAULT OP: update"), state)
         if ok:
-            errors.append("agent guard failed to block the 9th vault-keeper call")
+            errors.append("agent guard failed to block the 17th vault-keeper call")
     # Only the orchestrator may spawn it.
     for parent in ("research-lead", "planning-lead", "implementation-lead", "testing-lead", "audit-lead",
                    "micro-reader", "vault-keeper", "test-runner"):
@@ -369,6 +406,9 @@ def temp_workspace():
 
 def check_vault_hook() -> None:
     hook = load_hook("vault_guard")
+    missing_subcommands = {"wp-check", "wp-ready", "wp-set", "roadmap", "finish"} - set(hook.SUBCOMMANDS)
+    if missing_subcommands:
+        errors.append(f"vault_guard SUBCOMMANDS lacks the 1.10.0 milestone commands: {sorted(missing_subcommands)}")
     with temp_workspace() as project:
         (project / "project-vault").mkdir()
         (project / "src").mkdir()
@@ -589,8 +629,8 @@ def check_vault_ctl() -> None:
             history = _git(vault, "log", "--format=%s").stdout.splitlines()
             if history != ["claude(boot): initialize vault"]:
                 errors.append(f"vault log should hold exactly the boot commit, got {history}")
-            if sorted(_git(vault, "ls-files").stdout.split()) != [".gitignore", ".vault-schema", "Inbox.md", "Overview.md"]:
-                errors.append("vault seed files are not exactly .gitignore, .vault-schema, Inbox.md, Overview.md")
+            if sorted(_git(vault, "ls-files").stdout.split()) != [".gitignore", ".vault-schema", "Inbox.md", "Overview.md", "ROADMAP.md"]:
+                errors.append("vault seed files are not exactly .gitignore, .vault-schema, Inbox.md, Overview.md, ROADMAP.md")
             if ctl.ensure(project)["state"] != "existing":
                 errors.append("second ensure must be idempotent (state=existing)")
             if _git(vault, "log", "--format=%s").stdout.splitlines() != history:
@@ -1115,9 +1155,10 @@ def check_vault_v2() -> None:
                     again = ctl.ensure(project)
                 finally:
                     os.environ["PATH"] = saved_path
-            if info.get("migrated") != "schema 2" or (vault / ".vault-schema").read_text(encoding="utf-8").strip() != "2" \
-                    or not (vault / "events").is_dir() or not (vault / "views").is_dir():
-                errors.append(f"v1 -> v2 migration did not add the marker and folders: {info}")
+            if info.get("migrated") != "schema 3" or (vault / ".vault-schema").read_text(encoding="utf-8").strip() != "3" \
+                    or not (vault / "events").is_dir() or not (vault / "views").is_dir() \
+                    or not (vault / "milestones").is_dir() or not (vault / "ROADMAP.md").is_file():
+                errors.append(f"v1 -> v3 migration did not add the marker, folders and ROADMAP.md: {info}")
             if (vault / "tasks" / "T-0001-old.md").read_text(encoding="utf-8") != v1 or ctl.load_notes(project) != old:
                 errors.append("migration altered v1 notes")
             if "migrated" in again or ctl.status(project)["count"] != 0:
@@ -1220,7 +1261,7 @@ def check_vault_v2() -> None:
                 before = len(_git(vault, "log", "--format=%h").stdout.split())
                 info = ctl.ensure(project)
                 subjects = _git(vault, "log", "--format=%s").stdout.splitlines()
-                if info.get("migrated") != "schema 2" or subjects[0] != "claude(migrate): vault schema 2" \
+                if info.get("migrated") != "schema 3" or subjects[0] != "claude(migrate): vault schema 3" \
                         or len(subjects) != before + 1 or _git(vault, "status", "--porcelain").stdout.strip():
                     errors.append(f"git migration commit wrong: {info} {subjects[:2]}")
                 ctl.ensure(project)
@@ -1554,25 +1595,45 @@ def check_budget_contract() -> None:
             errors.append(f"budget rule missing {phrase}")
 
 def check_mcp_and_docs() -> None:
-    context_agents = {"research-lead", "planning-lead", "implementation-lead", "audit-lead"}
-    for name in context_agents:
-        servers = json.dumps(agent(name).get("mcpServers", []), sort_keys=True).lower()
-        if "context7" not in servers:
-            errors.append(f"{name} missing Context7")
-        if "@playwright/mcp@" in servers:
-            errors.append(f"{name} must not receive Playwright MCP")
-    for name in ["testing-lead", "test-runner"]:
-        servers = json.dumps(agent(name).get("mcpServers", []), sort_keys=True)
-        if "playwright" not in servers or "@playwright/mcp@1" not in servers:
-            errors.append(f"{name} missing approved Playwright MCP")
-        for flag in ["--headless", "--isolated", "--idle-timeout=300000"]:
-            if flag not in servers:
-                errors.append(f"{name} missing Playwright flag {flag}")
+    # 1.9.0: Context7 is scoped to research-lead alone; no agent ships Playwright by default.
+    for path in sorted(AGENTS.glob("*.md")):
+        name = load_frontmatter(path).get("name", path.stem)
+        data = agent(name)
+        servers = json.dumps(data.get("mcpServers", []), sort_keys=True).lower()
+        if name == "research-lead":
+            if "context7" not in servers:
+                errors.append("research-lead missing Context7")
+            if "toolsearch" not in str(data.get("tools", "")).lower():
+                errors.append("research-lead missing ToolSearch (needed to load deferred Context7 tools)")
+        else:
+            if "context7" in servers:
+                errors.append(f"{name} must not receive Context7 (research-lead only)")
+            if "toolsearch" in str(data.get("tools", "")).lower():
+                errors.append(f"{name} must not carry ToolSearch (research-lead only)")
+        if "playwright" in servers:
+            errors.append(f"{name} must not ship Playwright MCP by default (opt-in per docs/MCP.md)")
+    mcp_doc = (ROOT / "docs" / "MCP.md").read_text(encoding="utf-8")
+    for needle in ("@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000", "mcpServers", ".mcp.json"):
+        if needle not in mcp_doc:
+            errors.append(f"docs/MCP.md opt-in Playwright recipe missing {needle!r}")
+    if "Context7" not in mcp_doc or "research-lead" not in mcp_doc:
+        errors.append("docs/MCP.md does not document Context7 scoped to research-lead")
+    removed_rules = ["100-reliability-security", "150-git", "26-investigation-and-audit", "28-project-vault", "45-playbooks"]
+    for stem in removed_rules:
+        if (RULES / f"{stem}.md").exists():
+            errors.append(f"rules/{stem}.md was retired in 1.9.0 but is still shipped")
+    if (ROOT / "VERSION").read_text(encoding="utf-8").strip() != "1.10.0":
+        errors.append("VERSION is not 1.10.0")
+    handoff = ROOT / "skills" / "session-handoff" / "SKILL.md"
+    if not handoff.is_file():
+        errors.append("skills/session-handoff/SKILL.md is missing")
+    elif "session-handoff" not in (AGENTS / "orchestrator.md").read_text(encoding="utf-8"):
+        errors.append("orchestrator does not point to the session-handoff skill")
 
 def check_docs() -> None:
     docs = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
-    if "1.7.0" not in docs:
-        errors.append("docs do not mention 1.7.0")
+    if "1.10.0" not in docs:
+        errors.append("docs do not mention 1.10.0")
     if "vault_ctl.py" not in docs or "CLAUDE_VAULT_DISABLE" not in docs:
         errors.append("docs do not describe the project vault controller and its disable switch")
     if "deterministic" not in docs.lower() or "agent_guard.py" not in docs:
@@ -1581,8 +1642,11 @@ def check_docs() -> None:
         errors.append("INSTALL.md does not document the `py -3` hook launcher")
     if "existing `.claude`" not in docs:
         errors.append("install docs do not describe safe handling of an existing .claude tree")
-    if "Context7 appears" not in (ROOT / "evals" / "README.md").read_text(encoding="utf-8"):
-        errors.append("eval README has stale Context7 routing scenario")
+    readme = (ROOT / "evals" / "README.md").read_text(encoding="utf-8")
+    if "Context7 appears" not in readme:
+        errors.append("eval README lost its Context7 routing scenario")
+    elif re.search(r"Context7 appears only on research/planning|Playwright appears only\s+on testing", readme):
+        errors.append("eval README MCP routing scenario is stale: Context7 is research-lead only and Playwright is opt-in since 1.9.0")
 
 def main() -> int:
     try:

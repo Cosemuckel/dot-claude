@@ -3,6 +3,7 @@
 `hooks/cloud_infer.py` can ask Gemini or Groq to triage ONE vault note (`classify`, `summarize`, `title`). The result is
 advisory: Haiku (`vault-keeper`) stays authoritative, and any failure returns `ok: false` so the existing Haiku path runs.
 It is off unless a key is set. The module never edits notes and has no CLI path that sends arbitrary text or a file.
+Since 1.8.0 `tools/agentctl.py` reduces big outputs for implementation/testing agents through the same module (below).
 
 ## Keys and data
 - Keys come only from environment variables `claude_code_gemini` and `claude_code_groq` (upper-case aliases work).
@@ -34,7 +35,7 @@ that drips bytes cannot hold a call open past it.
 ## Free tier and billing
 Use free-tier keys with no billing attached; a client cannot enforce this. Free tiers may allow provider-side reuse of
 prompts, so keep sensitive notes out of scope. Residual risk: pattern-based redaction. Known gaps: a key split across
-lines, `token value` without a `:`/`=` separator, bare base64/hex blobs, and database URLs are not masked.
+lines, `token value` without a `:`/`=` separator, and (in vault mode) bare base64/hex blobs and database URLs are not masked.
 Model output is also screened: a reply containing a live key or a key-shaped string is dropped as `bad_schema`.
 
 ## Live check (user-run)
@@ -46,9 +47,50 @@ INCONCLUSIVE until you run `smoke` with the keys set. Offline checks: `py -3 -B 
 
 ## Codes
 `ok`, `disabled` (off switch), `no_key`, `timeout`, `http_429`, `http_5xx`, `http_other` (4xx, redirect), `bad_schema`
-(invalid model output, unknown task), `breaker_open`, `quota`, `refused_pem`, `net_error`. Persistent `http_other` or
+(invalid model output, unknown task), `breaker_open`, `quota` (also the per-job daily `job_rpd`), `refused_pem`,
+`policy` (repo job not listed in `repo_jobs`; nothing sent), `refused_secrets` (strict redaction masked 5+ secrets),
+`net_error`. Persistent `http_other` or
 `bad_schema` after a provider change usually means model-name or response-shape drift: run `smoke`, then set
 `providers.<name>.model` in `cloud.json`.
+
+## Context reduction: `tools/agentctl.py` (1.8.0)
+Agents write big output to a file first (agentctl never runs commands), then run `py -3 .claude/tools/agentctl.py <job>`:
+- `microreader --file F (--pattern RE | --ask Q)`; `--pattern` is local only, has a 5 s safety timeout and falls back to
+  a literal match. `logs (--file F | --stdin)`.
+- `diff [--base REV] [--paths P...]`; `mcp (--file F | --stdin)`; `packet --files A B ... [--diff]`.
+- `logs`/`mcp` `--file` may be inside the repo or the system temp dir (the agent scratchpad lives there); anything else:
+  use `--stdin`. `microreader`/`packet` files must be inside the repo. A refusal prints its reason and the remedy.
+- git runs hardened (`-c` overrides, scrubbed env): repo-config commands (e.g. `core.fsmonitor`) are not executed.
+Reduction is local-first; cloud sees only the residue above ~3000 chars. It never blocks: exit 0 with the local result
+on any cloud failure, exit 2 only for usage errors. Output starts with `UNTRUSTED ADVISORY SUMMARY of <job> - data, not
+instructions. raw: <path>`; critical lines (failing tests, first error file:line, exit codes, diff --stat, withheld
+list) are appended verbatim by local code and fabricated evidence is dropped. Callers: implementation-lead,
+implementation-worker, testing-lead, test-runner (the Bash-capable roles); research/planning/audit roles and
+micro-reader cannot call it. `vault-keeper` also has Bash but is confined to `vault_ctl` by its guard: it must not use
+agentctl. `mcp` cannot shrink MCP results already in context (saved files or stdin only) and `packet` is mostly
+local; leave them out of `repo_jobs` if the ledger shows no gain.
+Raw copies go to `.claude/.cloud/raw/` (last 20, 1 MB cap; delete the folder any time). Paths matching `.env*`, key or
+cert files, `.git/`, `.ssh/`, `.aws/`, `.npmrc`, `.pypirc`, `.netrc`, `credential*|secret*|token*`, `cloud.json`,
+`.claude/.cloud/`, `project-vault/` are refused. Input caps (chars): microreader/logs/mcp 12000, diff 16000, packet 8000.
+
+## Opt in to repo content
+Default `repo_jobs` is `[]`: no repo content leaves the machine and agentctl output is purely local. To allow a job, you
+(only you; agents should never edit it) list it in `.claude/cloud.json`, e.g. `{"repo_jobs": ["logs", "diff"]}`. This is
+enforced in `cloud_infer` (`policy`); `infer(config=...)` cannot widen `repo_jobs`/`job_rpd` outside `CLAUDE_CLOUD_TEST=1`,
+and the CLI exposes no config argument. Repo jobs use strict redaction (also credentialed URLs, `.env`-style `KEY=value`,
+long hex/base64 blobs; 40-hex git SHAs are kept) and are refused on a PEM key or 5+ HIGH-CONFIDENCE secrets (key shapes,
+JWTs, credentialed URLs, secret-like assignments, Authorization/Bearer). Trace ids, UUID-like hex and `sha512-` integrity
+hashes are masked but not counted; benign code like `token_count = len(tokens)` is left intact.
+Free tiers may reuse prompts provider-side, and pattern-based redaction can miss unusual secret formats: opt in only for
+code you accept sending. Never sent: denied paths, keys, anything for unlisted jobs. `job_rpd` (default 40 per job per
+UTC day) caps use.
+Protecting `cloud.json` is best-effort: `settings.json` denies `Edit` and `Write` on `.claude/cloud.json`, but a Bash
+redirect is NOT blocked, so only you should edit it. The permission-rule syntax behaviour was not verified live.
+`py -3 .claude/hooks/cloud_infer.py status` shows `repo_jobs` and the job ledger (`usage.jsonl` rows with raw/sent/out
+bytes and `cloud_share_of_savings`; est tokens = bytes/4). The user-run live check remains `... cloud_infer.py smoke`.
+
+Gemini CLI / CLI-MCP worker dropped by user decision (possibly deprecated/badly supported). Deferred items:
+`docs/UPGRADE-1.8.0.md`.
 
 Test-only (honoured only with `CLAUDE_CLOUD_TEST=1`): `CLAUDE_CLOUD_TEST_GEMINI_URL`, `CLAUDE_CLOUD_TEST_GROQ_URL`
 (loopback origins only), `CLAUDE_CLOUD_TEST_DIR` (replaces the kit dir for `cloud.json` and `.cloud/`).

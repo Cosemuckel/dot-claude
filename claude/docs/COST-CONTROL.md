@@ -20,11 +20,14 @@ longer research/planning/audit/verification work. Exact model economics are prov
 Current package policy:
 - micro-reader: `claude-haiku-5-5` / low;
 - research-worker: `claude-haiku-5-5` / medium;
-- plan-worker: `claude-haiku-5-5` / medium;
+- plan-worker: `claude-sonnet-5-5` / low;
 - test-runner: `claude-haiku-5-5` / medium;
-- audit-worker: `claude-haiku-5-5` / medium;
-- orchestrator and stage leads: `claude-sonnet-5-5` / medium by default;
-- implementation lead and implementation worker: `claude-sonnet-5-5` / high.
+- audit-worker: `claude-sonnet-5-5` / medium;
+- vault-keeper: `claude-haiku-5-5` / low;
+- orchestrator, planning-lead, audit-lead: `claude-sonnet-5-5` / medium;
+- research-lead, testing-lead: `claude-haiku-5-5` / high;
+- implementation-lead: `claude-sonnet-5-5` / high;
+- implementation-worker: `claude-haiku-5-5` / high.
 
 ## Spend context where it pays
 

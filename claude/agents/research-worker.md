@@ -10,6 +10,8 @@ effort: medium
 maxTurns: 10
 ---
 
+Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
+
 ## Output contract
 
 Return only the bounded evidence needed by `research-lead`: findings, exact evidence locations/sources,

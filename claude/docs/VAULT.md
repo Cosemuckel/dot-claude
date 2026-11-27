@@ -2,7 +2,7 @@
 
 The project vault is an Obsidian-compatible folder, `project-vault/`, at the project root. It records the issues and
 tasks Claude works on, shows progress as a tree, and lets you steer Claude by editing notes. Protocol for Claude:
-`.claude/rules/28-project-vault.md`. Mechanics: `.claude/hooks/vault_ctl.py` (stdlib Python, launched with `py -3`).
+`.claude/agents/orchestrator.md` and the `vault-protocol` skill. Mechanics: `.claude/hooks/vault_ctl.py` (stdlib Python, launched with `py -3`).
 
 ## How it is stored
 
@@ -32,7 +32,7 @@ Note layout: `issues/I-0001-slug.md` and `tasks/T-0001-slug.md` with single-line
 `awaiting-feedback`, `blocked`, `done`, `dropped`. `done` is only set after verification reports PASS. Several items
 may be `in-progress` at once; nothing is paused automatically.
 
-## Queue, events, schema 2
+## Queue, events, schema 3
 
 - Optional note fields: `depends_on: ["T-0001"]` (hard prerequisites), `priority` (`low|normal|high|urgent`),
   `milestone`, `write_scope: ["src/a"]` (path prefixes). `parents` is hierarchy; `related` never blocks.
@@ -42,10 +42,31 @@ may be `in-progress` at once; nothing is paused automatically.
   queue list between the markers in `views/queue.md`; text outside the markers is yours.
 - `events/events.jsonl` is an append-only log (`id, ts, entity, type, actor, from, to, summary`), written by `new` and
   `log-event`.
-- `.vault-schema` holds `2`. A 1.5.0 vault is upgraded once, at the next session start, by adding that marker and the
-  `events/` and `views/` folders (commit `claude(migrate): vault schema 2`); the upgrade waits while you have
+- `.vault-schema` holds `3`. An older vault is upgraded once, at the next session start, by adding that marker, the
+  `events/`, `views/` and `milestones/` folders and `ROADMAP.md` (commit `claude(migrate): vault schema 3`); the upgrade waits while you have
   uncommitted vault edits. Existing notes stay valid, since every new field is optional.
-- Not built yet: batches as notes, leases and heartbeats, a milestone timeline view, JSON graph export, JSON schemas.
+- Not built yet: batches as notes, leases and heartbeats, JSON graph export, JSON schemas.
+
+## Milestones (1.10.0)
+
+Tasks and issues stay the human-facing requests and found problems. MODERATE/COMPLEX ones (and report-only work that
+spawns remediation) are formulated by `planning-lead` into 1..n Milestones in `milestones/M<n>-slug.md` (`M1`, `M2`...;
+`M1000+` for perf/fix passes via `new --kind milestone --series fix`) and listed in `ROADMAP.md` with a Mermaid graph of
+`depends_on`. TRIVIAL/SMALL CHANGE requests record only a T/I (you may veto that shortcut).
+
+Frontmatter: `mtype` (`build|audit|perf|fix`), `status` (`planned|in-progress|blocked|done|dropped`), `depends_on` (M ids),
+`parents` (the source T/I). Create with `new --kind milestone -m "..." [--mtype T] [--series normal|fix] [--parent T-0004] [--depends-on M1,M2]`. `## WPs` holds one work-package row per line:
+
+```text
+| WP1 | title<=60 | kind | depth | deps | scope | calls | status |
+```
+
+`kind` build/review/read, `depth` surface/full, `deps` `WP1,WP2` or `-`, `scope` write-scope prefixes or `-` (serial),
+`calls` 1..6 estimated agents, `status` todo/running/done/blocked/dropped. WP ids restart per M (global `M3.WP2`).
+Statuses are never hand-edited; `vault_ctl.py` does it: `wp-check Mn [--write]`, `wp-ready Mn` (JSON), `wp-set
+Mn.WPk[,...] --status S`, `roadmap [--write]`, `finish Mn`. Keeper ops: `roadmap`, `plan`, `wave Mn`, `finish Mn`.
+Wave state lives in the vault, so a new prompt ("continue") resumes where the last budget ended. `vault-keeper` calls
+are capped at 16 per prompt (`VAULT_CALL_CAP`). Flow: `orchestrator.md`; planning rules: `milestone-planning` skill.
 
 ## Do not enable an Obsidian Git auto-commit plugin
 
