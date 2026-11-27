@@ -10,14 +10,15 @@ class sets the budget of descendant agent calls per user prompt.
 | MODERATE | cross-cutting, real ambiguity | 12 | when material | when it changes direction | independent work only |
 | COMPLEX | large, risky, multi-system | 24 | bounded | bounded | independent work only |
 
-Every descendant call counts; direct tool use inside a lead does not. `vault-keeper` calls are exempt: they carry a
-`VAULT OP:` header instead of the control block, capped at 16 per prompt.
+Every descendant call counts; direct tool use inside a lead does not. `roadmap-writer` calls are exempt: they carry a
+`ROADMAP OP:` header instead of the control block, capped at 16 per prompt; sent by `planning-lead` (`add`, `plan Mn`) and the orchestrator (`mark Mn`).
 
-Big requests become Milestones in ROADMAP.md (`milestone-planning` skill, `milestone-run` playbook); TRIVIAL/SMALL skip the vault.
+Big requests become Milestones in the root ROADMAP.md (`milestone-planning` skill, `milestone-run` playbook);
+TRIVIAL/SMALL skip ROADMAP.md.
 
 ## Control block
 
-Every `Agent` handoff (except `vault-keeper`) starts with:
+Every `Agent` handoff (except `roadmap-writer`) starts with:
 
 ```text
 ORCHESTRATION CONTROL

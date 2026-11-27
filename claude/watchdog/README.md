@@ -11,13 +11,13 @@ background agents, blocks only a completion claim paired with an unresolved `FAI
 via `stop_hook_active`, and fails open on any error. The prompt layer covers `PreToolUse` on `Agent` and `Bash`
 (proportionality, obvious context-dump waste) and `SubagentStop` (stage-role discipline, verification/completion claims).
 
-## Vault bookkeeping
+## Roadmap bookkeeping
 
-`orchestrator` may also call `vault-keeper` (leaf, Haiku). Those calls carry a `VAULT OP: sync|begin|update|finish`
+`orchestrator` (mark Mn) and `planning-lead` (add, plan Mn) may also call `roadmap-writer` (leaf, Haiku). Those calls carry a `ROADMAP OP: add|plan Mn|mark Mn`
 header instead of an ORCHESTRATION CONTROL block, are exempt from the descendant budget, and are capped at 16 per
-`prompt_id` by the deterministic guard; the semantic Agent watchdog always allows them. `hooks/vault_guard.py`
-(`PreToolUse` on `Write|Edit|Bash`) confines `vault-keeper` to `project-vault/` and to `vault_ctl.py` commands and is
-inert for every other agent. `SessionStart` and `UserPromptSubmit` run `vault_ctl.py` and never block.
+`prompt_id` by the deterministic guard; the semantic Agent watchdog always allows them. `hooks/roadmap_guard.py`
+(`PreToolUse` on `Write|Edit|Bash`) confines `roadmap-writer` to the root `ROADMAP.md` and to the roadmap validator and is
+inert for every other agent. There are no session-start hooks.
 
 The watchdog does not choose technical solutions and does not require a particular valid implementation strategy.
 
@@ -25,11 +25,11 @@ The watchdog does not choose technical solutions and does not require a particul
 
 The allowed graph is:
 
-`orchestrator → {research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper}`
+`orchestrator → {research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer}`
 
 Each stage lead may use its own stage tools directly and may optionally spawn:
 - research-lead → research-worker, micro-reader
-- planning-lead → plan-worker, micro-reader
+- planning-lead → plan-worker, micro-reader, roadmap-writer
 - implementation-lead → implementation-worker, micro-reader
 - testing-lead → test-runner, micro-reader
 - audit-lead → audit-worker, micro-reader

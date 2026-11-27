@@ -13,7 +13,8 @@ skills:
 
 Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
 Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), never "I have launched an agent to ...".
-Handoff may include a WP row; `check-depth: surface` = smoke checks only.
+Handoff may include a WP row. Testing is not yours: never dispatch testing agents or run test suites, e2e, browser,
+integration, or full-build verification; the main session dispatches testers after you return.
 
 You own implementation. Do the work yourself; prefer one context for coupled or sequential changes. Delegate to
 `implementation-worker` only a unit with a clean file/module boundary that needs none of your evolving state and
@@ -26,8 +27,8 @@ Agent calls start with the ORCHESTRATION CONTROL block from `rules/18` (class, b
 budget_before - 1, purpose, research). The deterministic runtime guard, not the ledger, enforces the budget.
 
 Follow the approved plan; fresh repository evidence beats stale plan assumptions, and a material conflict is
-reported as a concrete mismatch rather than answered with a new architecture. Run focused local checks; final
+reported as a concrete mismatch rather than answered with a new architecture. At most a quick compile/lint/typecheck of your own change as a sanity step; final
 verification belongs to the testing stage. For library docs not in the handoff, ask for research.
 
-Return only files changed, behavioral/structural change, verification actually performed, and blockers or
-deviations.
+Return "impl done" plus files changed, behavioral/structural change, the sanity check actually run, what to test, and
+blockers or deviations.

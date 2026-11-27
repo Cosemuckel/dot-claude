@@ -90,22 +90,22 @@ hook also rejects `research-lead`/`planning-lead` for TRIVIAL/SMALL work. A prom
 review (`SubagentStop`); the former Agent-proportionality and Bash dump-guard prompt hooks were removed in 1.9.0.
 The completion hooks are not independent execution of tests.
 
-### Project vault (1.5.0)
+### Roadmap (1.12.0)
 
-Session memory of what Claude worked on lives in `project-vault/`, an Obsidian-compatible worktree of branch
-`obsidian`. The split is deliberate: a Haiku `vault-keeper` only writes markdown, while every git, bootstrap, and
-change-detection step is deterministic stdlib code (`hooks/vault_ctl.py`) run from hooks, so the check costs no agent
-budget and no orchestrator tools. The orchestrator keeps the single `Agent` tool; `vault-keeper` calls are bookkeeping
-with their own per-prompt cap of 16 and a `VAULT OP:` header. The trade-off is one extra hook process per prompt in
-exchange for reliable detection of user edits. See `VAULT.md` and the orchestrator and `vault-protocol` skill.
+The project vault (1.5.0-1.11.0: `project-vault/`, branch `obsidian`, `vault_ctl`, `vault-keeper`, session hooks) is
+removed. Its upkeep cost (hooks per prompt, git worktree, schema migrations, user-edit sync) exceeded its value; input is
+now manual via the main chat. The single plan record is `ROADMAP.md` in the project root, written only by the Haiku
+`roadmap-writer` (confined by `hooks/roadmap_guard.py`) and checked by the read-only `tools/roadmap_check.py`; other plans
+and design documents live in the project's `docs/`. See `ROADMAP.md` in this folder.
 
-Milestones (1.10.0; sole vault record since 1.11.0) are the plan layer above execution: a big request, or a finding too
-big for an inline fix, becomes one or more Milestones in `ROADMAP.md` (the only vault source; no per-request notes), each dissected into a WP table with dependencies, write scopes, and a call estimate. The orchestrator runs
-ready WPs in parallel waves, one lead per WP, starting a WP only if its `calls` fit the remaining budget; status and wave
-state live in the vault (changed only by `vault_ctl`), so a fresh prompt resumes. Testers beside builders do surface
-checks; deep checks are a separate final `review/full` WP. Trade-off: extra planner and keeper calls (keeper cap 16) for
-resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it. Dropping per-request notes trades per-request history for one
-reviewable file; schema 3 history stays read-only in place.
+Milestones are the plan layer above execution: a big request, or a finding too big for an inline fix, becomes one or more
+Milestones, each dissected into a WP table with dependencies, write scopes, and a call estimate. `planning-lead` records `add`/`plan Mn`
+itself via the writer and reports back only counts and one-sentence summaries (no tables relayed through main); the main
+session dispatches the writer only for `mark Mn` (cap 16 per prompt, budget-exempt) and runs ready WPs in parallel, one lead per WP, starting a
+WP only if its `calls` fit the remaining budget; status lives in `ROADMAP.md`, so a fresh prompt resumes. Build WPs are followed by a
+surface test dispatched by main (implementers never test); deep checks are a separate final `review/full` WP. Trade-off: extra planner and writer calls
+for resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it. Dropping the vault trades automatic user-edit
+detection and per-commit history (use the project's own git for `ROADMAP.md`) for far less machinery.
 
 ## 10. Cost and context control
 

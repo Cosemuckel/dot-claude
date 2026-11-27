@@ -23,7 +23,7 @@ Per-agent assignment (model / effort), asserted by `evals/structural_check.py`:
 | implementation-worker | haiku-5-5 | high |
 | test-runner | haiku-5-5 | medium |
 | audit-worker | sonnet-5-5 | medium |
-| vault-keeper | haiku-5-5 | low |
+| roadmap-writer | haiku-5-5 | low |
 
 The semantic watchdog hooks use `claude-haiku-5-5`.
 

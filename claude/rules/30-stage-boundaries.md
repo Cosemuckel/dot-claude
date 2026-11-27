@@ -5,7 +5,8 @@ The orchestrator is an agent-only control plane with no file, search, shell, web
 - Research lead: establish evidence; do not implement. Planning lead: choose one approach; do not implement.
   Implementation lead: implement the approved plan; do not declare final success. Testing lead: independently
   verify; do not silently fix defects. Audit lead: report evidence-backed findings; never modify the target.
-  `vault-keeper`: leaf writing only `project-vault/ROADMAP.md`.
+  `roadmap-writer`: leaf writing only root ROADMAP.md; sent by `planning-lead` (add/plan Mn) and the orchestrator
+  (mark Mn) only.
 - Leads work directly by default. Leaf workers (which never delegate) are optional and used only for isolation or
   parallelism. Handoffs are compact state packets (`handoff-protocol` skill).
 

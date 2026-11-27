@@ -18,8 +18,9 @@ A file the installed baseline records as kit-owned that the new package no longe
 (deleted, journaled, in the backup) when unmodified, else kept and reported as a conflict. Files the baseline
 never recorded (project-owned) are never touched or deleted. `settings.json` is merged by key (three-way
 against the previous kit settings when known): project entries are preserved, missing kit entries are
-added, differing project values are reported as collisions and kept. `project-vault/` is never touched;
-the ledger only records `vault_schema_version` (VAULT_SCHEMA_VERSION in hooks/vault_ctl.py, else 1).
+added, differing project values are reported as collisions and kept. `project-vault/` (from earlier kit
+versions) and the project's ROADMAP.md are never touched; old ledgers that still carry a
+`vault_schema_version` field are read normally and the field is dropped on the next write.
 
 Path safety. Every read or mutation under `.claude` goes through `unsafe_reason`: the key must be a plain relative
 path, no component below `.claude` (leaf included) may be a symlink or Windows junction, and the real path must stay
@@ -158,12 +159,7 @@ def read_source(source):
     settings = None
     if (source / "settings.json").is_file():
         settings = load_json(source / "settings.json", "source settings")
-    schema = 1 if (source / "hooks" / "vault_ctl.py").is_file() else None
-    if schema is not None:
-        match = re.search(r"^VAULT_SCHEMA_VERSION\s*=\s*(\d+)", (source / "hooks" / "vault_ctl.py").read_text(
-            encoding="utf-8", errors="replace"), re.M)
-        schema = int(match.group(1)) if match else 1
-    return version, files, settings, schema
+    return version, files, settings
 
 
 def load_baselines(source):
@@ -290,7 +286,7 @@ def build_plan(project, source):
     claude = project / ".claude"
     if source.resolve() == claude.resolve():
         raise UpgradeError("source and target are the same directory; run the tool from the kit package")
-    version, kit_files, kit_settings, schema = read_source(source)
+    version, kit_files, kit_settings = read_source(source)
     baseline_hashes, baselines = load_baselines(source)
 
     unsafe, unsafe_reasons = [], {}
@@ -414,7 +410,7 @@ def build_plan(project, source):
         else:
             new_files[rel] = sha(kit_files[rel])
     new_files.update(retire_kept)
-    new_ledger = {"kit_version": version, "vault_schema_version": schema, "files": dict(sorted(new_files.items())),
+    new_ledger = {"kit_version": version, "files": dict(sorted(new_files.items())),
                   "settings_kit": kit_settings}
     ledger_bytes = (json.dumps(new_ledger, indent=1, sort_keys=True) + "\n").encode("utf-8")
 

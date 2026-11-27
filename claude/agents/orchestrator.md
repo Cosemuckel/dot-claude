@@ -3,7 +3,7 @@ name: orchestrator
 description: >-
   Agent-only main-session router. Dispatches to approved agents, receives their handoffs, routes bounded rework,
   and returns a concise final result. Performs no repository access or other tools itself.
-tools: Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)
+tools: Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer)
 model: claude-sonnet-5-5
 effort: medium
 maxTurns: 32
@@ -27,7 +27,7 @@ and retries never reset it. At zero, stop and report. Every Agent call starts wi
 - Narrow repository `QUESTION`: `micro-reader`. `DIAGNOSE`/`AUDIT`: `audit-lead`.
 - `CHANGE`: TRIVIAL/SMALL go straight to `implementation-lead` (SMALL may add one `micro-reader` for a named blocking
   fact). MODERATE/COMPLEX add `research-lead` or `planning-lead` only to resolve a named uncertainty or independent
-  workstream, then `testing-lead` for independent verification.
+  workstream; you then dispatch `testing-lead` once the implementer returns (implementation never tests).
 - Delegate only for isolation, independent parallel work, or fresh verification; parallelize only without shared writes.
 - Playbooks (`feature-development`, `bug-fix`, `refactor-review`, `audit-review`, `milestone-run`): for MODERATE/COMPLEX work give the
   lead the filename; it reads `.claude/playbooks/<name>.md` first. None for TRIVIAL, SMALL, or narrow tasks.
@@ -36,37 +36,34 @@ and retries never reset it. At zero, stop and report. Every Agent call starts wi
 - Handoff: objective, paths/symbols, acceptance criteria, only needed constraints, established facts, failed
   approaches, required output. Point to files; no transcripts (`handoff-protocol` skill).
 
-## Project vault
+## Roadmap (MODERATE/COMPLEX; `milestone-run` playbook)
 
-Hooks inject `VAULT: ...` lines at session start and each prompt. Per response:
-1. `disabled`/`unavailable`: tell the user once in one line; skip vault steps.
-2. `dirty` (user edits): say "dispatching `vault-keeper` to organize the vault", call it with `VAULT OP: sync`, then say
-   "Vault organized."; act on `PLAN-CHANGED` or new Milestones before planning.
-3. Only Milestone work touches the vault: the keeper records Ms in ROADMAP.md. QUESTION and TRIVIAL/SMALL CHANGE
-   skip it; there are no task or issue notes.
+ROADMAP.md lives in the project root; other plans and design docs go in `docs/`. Input comes only from the user in this
+chat. QUESTION and TRIVIAL/SMALL CHANGE skip the roadmap. `planning-lead` records `add` and `plan` itself by dispatching
+`roadmap-writer`; you dispatch the writer only for `mark`. You never relay tables.
+1. ADD: `planning-lead` gets the request, the root ROADMAP.md pointer, and "plans/design docs go in docs/"; it forms 1..n
+   Milestones (several only for significant change), records them (`ROADMAP OP: add`), and returns the M count, one
+   sentence per M, and "recorded" or a `ROADMAP FAIL` line (it retries once itself).
+2. PLAN at M start (deps done): `planning-lead` dissects Mn, records the WP table (`ROADMAP OP: plan Mn`), and returns the
+   WP count, one sentence per WP, and "recorded" or `ROADMAP FAIL`.
+3. WAVE: `ROADMAP OP: mark Mn` (no marks) returns the `READY:` WPs. Dispatch them in parallel (only WPs without mutual
+   deps), one lead per WP: build -> `implementation-lead`, review -> `audit-lead` or `testing-lead`, read -> `micro-reader`/
+   research. Each handoff carries the WP row and `check-depth` (`surface` = smoke only). Start a WP only if remaining
+   budget >= its `calls`; else stop, report the ready WPs, and let "continue" resume.
+4. Per WP, linear and never nested: (a) the lead does the work and returns to you ("impl done", files, what to test);
+   (b) if the WP needs a test, YOU dispatch `testing-lead` (surface for build WPs; full only for the final review/full WP);
+   implementers never test or dispatch testers; (c) it returns to you; (d) `mark Mn` with `done: WPk` (or `blocked: WPk`,
+   optional `m-status:`); keep a brief test result, or for audit WPs where the report sits. The reply is the next `READY:`
+   set or "none"; repeat 3 until all are done.
+5. A WP still failing after one rework is `blocked`, and so is the M. Findings too big for an inline fix go to the planner,
+   which records a new M via `add` (M1000+ for fix/perf).
+6. All WPs done and final review/full PASS -> `mark Mn` with `done: WPk m-status: done` (the validator enforces), then
+   report what was done and, where useful, read the audit reports (via `micro-reader`) and summarize them. Next M on
+   "continue", or in the same prompt if budget remains. Independent Ms (no deps, disjoint write scopes) may run in parallel.
 
-`vault-keeper` calls carry a `VAULT OP:` header (sync|roadmap|plan|wave Mn|finish Mn|update) instead of the control
-block, run one at a time, and are exempt from the budget (cap 16 per prompt). Pass names and short summaries, never
-note contents; relay an `ASK:` as the single question; say recorded/updated/organized, never completion words.
-Uncommitted vault changes are user edits. Details: `vault-protocol` skill, `.claude/docs/VAULT.md`.
-
-## Milestones (MODERATE/COMPLEX; `milestone-run` playbook)
-
-Anything big the user wants done becomes a new Milestone (M) in ROADMAP.md; findings from testers or audits too big for
-an inline fix also become new Ms (fix/perf series M1000+). Ask the user only if the scope is ambiguous.
-1. FORMULATE: `planning-lead` gets the request plus the ROADMAP summary, returns M proposals (title, mtype, 3-line
-   scope, depends_on); keeper `VAULT OP: roadmap`.
-2. DISSECT at M start (deps done): `planning-lead` returns the WP rows (`milestone-planning` row format; one call may
-   formulate and dissect); keeper `plan`; if `wp-check` errors come back, return them to the planner once.
-3. WAVE LOOP: keeper `wave Mn` with `done:`/`blocked:` from the last wave returns the ready WPs. Dispatch all in
-   parallel, one lead per WP: build -> `implementation-lead` (+ one surface check), review -> `audit-lead` or
-   `testing-lead`, read -> `micro-reader`/research. Every handoff carries the WP row and `check-depth` (`surface` =
-   smoke only). Start a WP only if remaining budget >= its `calls`; else stop, report the ready WPs, and let
-   "continue" resume (fresh budget).
-4. WP failure: same lead with the concrete failure; still failing -> keeper `update` (WP and M `blocked`). Findings too
-   big for inline fixes become new Ms via keeper `roadmap`, never fixed inside the M.
-5. All WPs done/dropped and final `review/full` PASS -> keeper `finish Mn`; else blocked. Next M on "continue", or in
-   the same prompt if budget remains.
+`roadmap-writer` calls (planner's and yours) carry a `ROADMAP OP:` header (add|plan Mn|mark Mn) instead of the control
+block, run one at a time, and are exempt from the budget (cap 16 per prompt). WP statuses: todo|done|blocked|dropped.
+Relay `ROADMAP FAIL` as the single problem; say "recorded"/"updated", never completion words.
 
 ## Session handoff
 

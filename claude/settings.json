@@ -7,7 +7,7 @@
   },
   "permissions": {
     "allow": [
-      "Bash(py -3 *vault_ctl.py *)",
+      "Bash(py -3 *roadmap_check.py *)",
       "Bash(py -3 *agentctl.py *)"
     ],
     "deny": [
@@ -19,39 +19,6 @@
     ]
   },
   "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup|resume|clear",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "py",
-            "args": [
-              "-3",
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/vault_ctl.py",
-              "session-start"
-            ],
-            "timeout": 20
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "py",
-            "args": [
-              "-3",
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/vault_ctl.py",
-              "prompt-check"
-            ],
-            "timeout": 5
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Agent",
@@ -76,7 +43,7 @@
             "command": "py",
             "args": [
               "-3",
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/vault_guard.py"
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/roadmap_guard.py"
             ],
             "timeout": 5
           }

@@ -118,16 +118,19 @@ def assert_custom_preserved(project, label):
           "Bash(echo custom)" in settings["permissions"]["allow"]
           and any(h.get("args") == ["custom-hook"] for g in settings["hooks"]["PostToolUse"] for h in g["hooks"])
           and settings["env"]["MY_VAR"] == "1")
-    check(f"{label}: kit hook added", any(
-        "vault_ctl.py" in json.dumps(g) for g in settings["hooks"].get("SessionStart", [])))
+    check(f"{label}: roadmap guard hook added, no vault hooks or Bash entry",
+          any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"].get("PreToolUse", []))
+          and "vault" not in json.dumps(settings["hooks"]) and "Bash(py -3 *roadmap_check.py *)" in settings["permissions"]["allow"]
+          and not any("vault" in entry for entry in settings["permissions"]["allow"]))
     check(f"{label}: colliding env value kept", settings["env"]["MAX_MCP_OUTPUT_TOKENS"] == "5000")
     check(f"{label}: kit file replaced", (claude / "CLAUDE.md").read_bytes() == (SRC / "CLAUDE.md").read_bytes())
     check(f"{label}: ledger version",
           json.loads((claude / ".kit-state.json").read_text())["kit_version"] == (SRC / "VERSION").read_text().strip())
     ledger = json.loads((claude / ".kit-state.json").read_text())
-    check(f"{label}: ledger records kit 1.11.0 and vault schema 4 (roadmap-only vault)",
-          ledger["kit_version"] == "1.11.0" and ledger.get("vault_schema_version") == 4
-          and "docs/UPGRADE-1.11.0.md" in ledger["files"], {k: ledger.get(k) for k in ("kit_version", "vault_schema_version")})
+    check(f"{label}: ledger records kit 1.12.0 without a vault schema field",
+          ledger["kit_version"] == "1.12.0" and "vault_schema_version" not in ledger
+          and "docs/UPGRADE-1.12.0.md" in ledger["files"] and "hooks/vault_ctl.py" not in ledger["files"],
+          {k: ledger.get(k) for k in ("kit_version", "vault_schema_version")})
 
 
 def upgrade_fixture(label, project):
@@ -428,6 +431,86 @@ def main():
             check("1.5.0 pristine: second apply is a no-op", code == 0 and tree(twin) == snap and "No changes" in out)
             check("1.5.0 pristine: cloud.json and .cloud/ survived the upgrade", cloud_state_intact(twin))
 
+        # 1.11.0 -> 1.12.0: the vault is retired; project-vault/ and ROADMAP.md are never touched
+        old_commit = "7a6fc79"
+        try:
+            names = subprocess.check_output(["git", "-C", str(REPO), "ls-tree", "-r", "--name-only", old_commit, "claude/"],
+                                            text=True, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL).split()
+            assert any(n.endswith("hooks/vault_ctl.py") for n in names)
+            kit_1110 = tmp / "kit-1110"
+            for name in names:
+                dest = kit_1110 / name[len("claude/"):]
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(subprocess.check_output(["git", "-C", str(REPO), "show", f"{old_commit}:{name}"],
+                                                         stdin=subprocess.DEVNULL))
+        except (OSError, subprocess.CalledProcessError, AssertionError):
+            names = None
+            print("SKIP: 1.11.0 fixture (git history for 7a6fc79 not available)")
+        if names:
+            retired_vault = ["hooks/vault_ctl.py", "hooks/vault_guard.py", "agents/vault-keeper.md",
+                             "skills/vault-protocol/SKILL.md", "docs/VAULT.md"]
+
+            def install_1110(path, with_ledger):
+                copy_tree(kit_1110, path / ".claude")
+                (path / "project-vault").mkdir()
+                (path / "project-vault" / "Roadmap-notes.md").write_text("vault note\n")
+                (path / "ROADMAP.md").write_text("# Roadmap\n\nmine\n")
+                if with_ledger:
+                    baseline = json.loads((SRC / "evals" / "migrations" / "baseline-1.11.0.json").read_text())
+                    (path / ".claude" / ".kit-state.json").write_text(json.dumps(
+                        {"kit_version": "1.11.0", "vault_schema_version": 4, "files": baseline["files"]}))
+                return tree(path / "project-vault"), (path / "ROADMAP.md").read_bytes()
+
+            for label, with_ledger in (("1.11.0 ledger-less (bundled baseline)", False),
+                                       ("1.11.0 with vault_schema_version ledger", True)):
+                p = tmp / f"p1110-{int(with_ledger)}"
+                p.mkdir()
+                vault_state, roadmap_bytes = install_1110(p, with_ledger)
+                claude = p / ".claude"
+                settings_old = json.loads((claude / "settings.json").read_text())
+                check(f"{label}: fixture really is the vault kit",
+                      "vault" in json.dumps(settings_old["hooks"]) and all((claude / r).is_file() for r in retired_vault))
+                code, out, _ = run(p, "--check")
+                plan = json.loads(out)
+                check(f"{label}: --check retires the five vault files",
+                      code == 0 and all(r in plan["retire"]["files"] for r in retired_vault) and plan["conflict"]["count"] == 0, out[-300:])
+                modified_keep = []
+                kept_hashes = {}
+                if with_ledger:
+                    modified_keep = ["agents/vault-keeper.md", "docs/VAULT.md"]
+                    for rel in modified_keep:
+                        f = claude / rel
+                        f.write_text(f.read_text() + "\nlocal note\n")
+                        kept_hashes[rel] = hashlib.sha256(f.read_bytes()).hexdigest()
+                code, out, _ = run(p, "--apply")
+                if with_ledger:
+                    check(f"{label}: modified retired files kept untouched with a conflict patch, exit 2",
+                          code == 2 and all((claude / rel).is_file()
+                                            and hashlib.sha256((claude / rel).read_bytes()).hexdigest() == kept_hashes[rel]
+                                            and (claude / "upgrade-conflicts" / f"{rel}.patch").is_file() for rel in modified_keep),
+                          out[-300:])
+                else:
+                    check(f"{label}: apply exit 0", code == 0, out[-300:])
+                gone = [r for r in retired_vault if r not in modified_keep]
+                check(f"{label}: unmodified vault files removed", all(not (claude / r).exists() for r in gone))
+                settings = json.loads((claude / "settings.json").read_text())
+                check(f"{label}: settings lose vault hooks and Bash entry, gain roadmap guard and checker entry",
+                      "vault" not in json.dumps(settings["hooks"]) and not any("vault" in e for e in settings["permissions"]["allow"])
+                      and any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"]["PreToolUse"])
+                      and "Bash(py -3 *roadmap_check.py *)" in settings["permissions"]["allow"]
+                      and not settings["hooks"].get("SessionStart") and not settings["hooks"].get("UserPromptSubmit"),
+                      json.dumps(settings["hooks"])[:300])
+                ledger = json.loads((claude / ".kit-state.json").read_text())
+                check(f"{label}: roadmap tooling installed, ledger is 1.12.0 without a vault schema field",
+                      all((claude / r).is_file() for r in ("hooks/roadmap_guard.py", "tools/roadmap_check.py",
+                                                           "agents/roadmap-writer.md", "docs/UPGRADE-1.12.0.md"))
+                      and "vault_schema_version" not in ledger and ledger["kit_version"] == "1.12.0", str(ledger.get("kit_version")))
+                check(f"{label}: project-vault/ and ROADMAP.md untouched",
+                      tree(p / "project-vault") == vault_state and (p / "ROADMAP.md").read_bytes() == roadmap_bytes)
+                snap = tree(p)
+                code2, _, _ = run(p, "--apply")
+                check(f"{label}: second apply changes nothing", code2 == code and tree(p) == snap)
+
         # user-owned cloud.json and .cloud/ survive a content-changing upgrade of an installed kit
         nxt = tmp / "src-cloud"
         copy_tree(SRC, nxt)
@@ -464,13 +547,13 @@ def main():
         # read-only destination files (Windows os.replace/unlink) are replaced, and rolled back exactly
         src2 = tmp / "src2"
         copy_tree(SRC, src2)
-        for rel in ("hooks/vault_ctl.py", "rules/110-documentation.md"):
+        for rel in ("hooks/roadmap_guard.py", "rules/110-documentation.md"):
             with open(src2 / rel, "a", newline="") as handle:
                 handle.write("\n# next kit release\n" if rel.endswith(".py") else "\nnext kit release\n")
         p = tmp / "readonly"
         p.mkdir()
         run(p, "--apply")
-        readonly_files = [p / ".claude" / "hooks" / "vault_ctl.py", p / ".claude" / "rules" / "110-documentation.md"]
+        readonly_files = [p / ".claude" / "hooks" / "roadmap_guard.py", p / ".claude" / "rules" / "110-documentation.md"]
         for f in readonly_files:
             os.chmod(f, stat.S_IREAD)
         before, before_ro = tree(p), read_only_map(p)

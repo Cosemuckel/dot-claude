@@ -1034,7 +1034,7 @@ def job_strict_counting_ignores_ids_hashes_and_benign_code(c):
     c.expect("abcdEFGH" not in out and "hunter22xx" not in out and count == 2, (out, count))
     out = cloud_infer.redact("password=hunter22xx2", strict=True)
     c.expect("hunter22xx2" not in out, ("bare secret-looking value must be masked", out))
-    c.expect(cloud_infer.redact(benign) != benign, "default (vault) mode behaviour must stay unchanged")
+    c.expect(cloud_infer.redact(benign) != benign, "default mode behaviour must stay unchanged")
     c.expect(SHA40 in cloud_infer.redact(f"commit {SHA40}", strict=True), "40-hex git SHA must be kept")
     c.expect(SHA64 not in cloud_infer.redact(f"key {SHA64}", strict=True), "64-hex must be masked")
 
@@ -1234,7 +1234,7 @@ def job_summary_math(c):
     c.expect(summary["diff"] == expected_diff, summary["diff"])
     c.expect(summary["logs"] == {"calls": 1, "cloud_calls": 1, "fallbacks": 0, "raw_bytes": 1_000, "out_bytes": 100,
                                  "est_tokens_saved": 225, "cloud_share_of_savings": 1.0}, summary["logs"])
-    c.expect(cloud_infer.usage_summary()["calls"] == 0, "job rows counted as vault calls")
+    c.expect(cloud_infer.usage_summary()["calls"] == 0, "job rows counted as non-job calls")
 
 
 @scenario

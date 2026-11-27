@@ -25,8 +25,8 @@ RULES = ROOT / "rules"
 PLAYBOOKS = ROOT / "playbooks"
 HOOK = ROOT / "hooks" / "agent_guard.py"
 STOP_HOOK = ROOT / "hooks" / "stop_guard.py"
-VAULT_CTL = ROOT / "hooks" / "vault_ctl.py"
-VAULT_GUARD = ROOT / "hooks" / "vault_guard.py"
+ROADMAP_GUARD = ROOT / "hooks" / "roadmap_guard.py"
+ROADMAP_CHECK = ROOT / "tools" / "roadmap_check.py"
 errors: list[str] = []
 
 EXPECTED_AGENTS = {
@@ -42,7 +42,7 @@ EXPECTED_AGENTS = {
     "implementation-worker": "claude-haiku-5-5",
     "test-runner": "claude-haiku-5-5",
     "audit-worker": "claude-sonnet-5-5",
-    "vault-keeper": "claude-haiku-5-5",
+    "roadmap-writer": "claude-haiku-5-5",
 }
 EXPECTED_EFFORT = {
     "orchestrator": "medium",
@@ -57,7 +57,7 @@ EXPECTED_EFFORT = {
     "implementation-worker": "high",
     "test-runner": "medium",
     "audit-worker": "medium",
-    "vault-keeper": "low",
+    "roadmap-writer": "low",
 }
 EXPECTED_SKILLS = {
     "cost-control",
@@ -71,11 +71,11 @@ EXPECTED_SKILLS = {
     "skill-authoring",
     "verification-protocol",
     "audit-protocol",
-    "vault-protocol",
+    "roadmap-protocol",
     "session-handoff",
     "milestone-planning",
 }
-# Rules deleted in 1.9.0 (content merged into 00-core, 30-stage-boundaries, orchestrator, vault-protocol).
+# Rules deleted in 1.9.0 (content merged into 00-core, 30-stage-boundaries, orchestrator, former vault protocol).
 DELETED_RULES = ("100-reliability-security.md", "150-git.md", "26-investigation-and-audit.md", "28-project-vault.md",
                  "45-playbooks.md")
 EXPECTED_PLAYBOOKS = {"feature-development.md", "bug-fix.md", "refactor-review.md", "audit-review.md", "milestone-run.md",
@@ -109,14 +109,21 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "UPGRADE-1.12.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "ROADMAP.md",
             ROOT / "hooks" / "cloud_infer.py", ROOT / "evals" / "cloud_mock_check.py",
             ROOT / "tools" / "agentctl.py", ROOT / "evals" / "agentctl_check.py", ROOT / "evals" / "milestone_check.py",
             ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
             ROOT / "evals" / "migrations" / "baseline-1.4.2.json", ROOT / "evals" / "migrations" / "baseline-1.5.0.json",
+            ROOT / "evals" / "migrations" / "baseline-1.11.0.json",
             ROOT / "rules" / "00-core.md", ROOT / "rules" / "30-stage-boundaries.md",
             ROOT / "skills" / "session-handoff" / "SKILL.md", ROOT / "skills" / "milestone-planning" / "SKILL.md",
-            ROOT / "playbooks" / "milestone-run.md", HOOK, STOP_HOOK, VAULT_CTL, VAULT_GUARD]
+            ROOT / "playbooks" / "milestone-run.md", HOOK, STOP_HOOK, ROADMAP_GUARD, ROADMAP_CHECK,
+            SKILLS / "roadmap-protocol" / "SKILL.md", AGENTS / "roadmap-writer.md"]
+# 1.12.0 removed the vault entirely: none of its artifacts may ship.
+for removed in (ROOT / "hooks" / "vault_ctl.py", ROOT / "hooks" / "vault_guard.py", AGENTS / "vault-keeper.md",
+                SKILLS / "vault-protocol", ROOT / "docs" / "VAULT.md"):
+    if removed.exists():
+        fail(f"{removed.relative_to(PROJECT)} was removed in 1.12.0 and must not ship")
 for path in required:
     if not path.exists():
         fail(f"missing: {path.relative_to(PROJECT)}")
@@ -134,11 +141,10 @@ if STOP_HOOK.exists() and not STOP_HOOK.is_file():
     fail(".claude/hooks/stop_guard.py must be a file")
 if EXEC_BIT_CHECKED and STOP_HOOK.exists() and not (STOP_HOOK.stat().st_mode & 0o111):
     fail(".claude/hooks/stop_guard.py must be executable")
-for vault_hook in (VAULT_CTL, VAULT_GUARD):
-    if vault_hook.exists() and not vault_hook.is_file():
-        fail(f".claude/hooks/{vault_hook.name} must be a file")
-    if EXEC_BIT_CHECKED and vault_hook.exists() and not (vault_hook.stat().st_mode & 0o111):
-        fail(f".claude/hooks/{vault_hook.name} must be executable")
+if ROADMAP_GUARD.exists() and not ROADMAP_GUARD.is_file():
+    fail(".claude/hooks/roadmap_guard.py must be a file")
+if EXEC_BIT_CHECKED and ROADMAP_GUARD.exists() and not (ROADMAP_GUARD.stat().st_mode & 0o111):
+    fail(".claude/hooks/roadmap_guard.py must be executable")
 
 
 def hook_ref(hook: dict) -> str:
@@ -151,8 +157,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.11.0":
-    fail(f"expected package version 1.11.0, got {version!r}")
+if version != "1.12.0":
+    fail(f"expected package version 1.12.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -185,9 +191,12 @@ if not expected_denies.issubset(actual_denies):
     fail("settings deny list must hold the built-in generic agents and Edit/Write(.claude/cloud.json)")
 
 hooks = settings.get("hooks", {})
-for group_name in ("PreToolUse", "SubagentStop", "Stop", "SessionEnd", "SessionStart", "UserPromptSubmit"):
+for group_name in ("PreToolUse", "SubagentStop", "Stop", "SessionEnd"):
     if group_name not in hooks:
         fail(f"missing {group_name} hook group")
+for group_name in ("SessionStart", "UserPromptSubmit"):
+    if group_name in hooks:
+        fail(f"{group_name} hooks were removed in 1.12.0 (no vault); found a {group_name} group")
 
 prompt_hook_count = 0
 for group_name, entries in hooks.items():
@@ -198,7 +207,7 @@ for group_name, entries in hooks.items():
         if not isinstance(entry, dict):
             fail(f"{group_name}: hook entry must be a mapping")
             continue
-        if group_name not in ("Stop", "SessionEnd", "UserPromptSubmit") and not entry.get("matcher"):
+        if group_name not in ("Stop", "SessionEnd") and not entry.get("matcher"):
             fail(f"{group_name}: matcher is required")
         for hook in entry.get("hooks", []):
             if not isinstance(hook, dict) or hook.get("type") not in {"prompt", "command"}:
@@ -240,21 +249,19 @@ def command_hooks(group_name: str) -> list[dict]:
     return [h for e in hooks.get(group_name, []) if isinstance(e, dict) for h in e.get("hooks", [])
             if isinstance(h, dict) and h.get("type") == "command"]
 
-if not any("vault_ctl.py" in hook_ref(h) and "session-start" in hook_ref(h) for h in command_hooks("SessionStart")):
-    fail("SessionStart must invoke vault_ctl.py session-start")
-if not any("vault_ctl.py" in hook_ref(h) and "prompt-check" in hook_ref(h) for h in command_hooks("UserPromptSubmit")):
-    fail("UserPromptSubmit must invoke vault_ctl.py prompt-check")
-vault_entry = next((e for e in hooks.get("PreToolUse", [])
-                    if any("vault_guard.py" in hook_ref(h) for h in e.get("hooks", []) if isinstance(h, dict))), None)
-if not vault_entry:
-    fail("PreToolUse must include the vault_guard.py command hook")
+roadmap_entry = next((e for e in hooks.get("PreToolUse", [])
+                      if any("roadmap_guard.py" in hook_ref(h) for h in e.get("hooks", []) if isinstance(h, dict))), None)
+if not roadmap_entry:
+    fail("PreToolUse must include the roadmap_guard.py command hook")
 else:
-    if set(str(vault_entry.get("matcher", "")).split("|")) != {"Write", "Edit", "Bash", "Read", "Grep", "Glob"}:
-        fail("vault_guard.py PreToolUse matcher must be Write|Edit|Bash|Read|Grep|Glob")
-    if any(h.get("onFailure") == "block" for h in vault_entry.get("hooks", []) if "vault_guard.py" in hook_ref(h)):
-        fail("vault_guard.py must not set onFailure=block (it must not wedge non-vault agents)")
-if "vault-keeper" in str(next((e.get("matcher") for e in hooks.get("SubagentStop", []) if isinstance(e, dict)), "")):
-    fail("SubagentStop matcher must not include vault-keeper")
+    if set(str(roadmap_entry.get("matcher", "")).split("|")) != {"Write", "Edit", "Bash", "Read", "Grep", "Glob"}:
+        fail("roadmap_guard.py PreToolUse matcher must be Write|Edit|Bash|Read|Grep|Glob")
+    if any(h.get("onFailure") == "block" for h in roadmap_entry.get("hooks", []) if "roadmap_guard.py" in hook_ref(h)):
+        fail("roadmap_guard.py must not set onFailure=block (it must not wedge other agents)")
+if "roadmap-writer" in str(next((e.get("matcher") for e in hooks.get("SubagentStop", []) if isinstance(e, dict)), "")):
+    fail("SubagentStop matcher must not include roadmap-writer")
+if "Bash(py -3 *roadmap_check.py *)" not in settings.get("permissions", {}).get("allow", []):
+    fail("settings must allow Bash(py -3 *roadmap_check.py *)")
 
 session_end = hooks.get("SessionEnd", [])
 if not any(any(h.get("type") == "command" and "agent_guard.py" in hook_ref(h) for h in e.get("hooks", [])) for e in session_end):
@@ -331,9 +338,9 @@ def disallowed(name: str) -> set[str]:
     return set(list_field(agent_defs.get(name, {}).get("disallowedTools")))
 
 orch = agent_defs.get("orchestrator", {})
-if orch.get("tools") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)":
-    fail("orchestrator must directly allow only stage leads, micro-reader, and vault-keeper")
-if declared_tools("orchestrator") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, vault-keeper)":
+if orch.get("tools") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer)":
+    fail("orchestrator must directly allow only stage leads, micro-reader, and roadmap-writer")
+if declared_tools("orchestrator") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer)":
     fail("orchestrator must expose only approved Agent dispatch")
 if any(tool in declared_tools("orchestrator") for tool in ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebSearch", "WebFetch", "ToolSearch"]):
     fail("orchestrator must not have repository, shell, web, MCP, or tool-discovery tools")
@@ -352,13 +359,13 @@ if micro.get("tools") != "Read, Grep, Glob":
 if "Agent" not in disallowed("micro-reader"):
     fail("micro-reader must explicitly disallow Agent")
 
-for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker", "vault-keeper"]:
+for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker", "roadmap-writer"]:
     if "Agent" not in disallowed(name):
         fail(f"{name} must be a leaf and disallow Agent")
 
 expected_tools = {
     "research-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch",
-    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader)",
+    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer)",
     "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader)",
     "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader)",
     "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader)",
@@ -367,11 +374,15 @@ for name, expected in expected_tools.items():
     if declared_tools(name) != expected:
         fail(f"{name}: capability set drifted; expected {expected!r}")
 
-vault_keeper = agent_defs.get("vault-keeper", {})
-if vault_keeper.get("tools") != "Read, Write, Edit, Glob, Grep, Bash":
-    fail("vault-keeper tools must be exactly 'Read, Write, Edit, Glob, Grep, Bash'")
-if not {"Agent", "WebSearch", "WebFetch"}.issubset(disallowed("vault-keeper")):
-    fail("vault-keeper must disallow Agent, WebSearch, and WebFetch")
+roadmap_writer = agent_defs.get("roadmap-writer", {})
+if roadmap_writer.get("tools") != "Read, Write, Edit, Bash":
+    fail("roadmap-writer tools must be exactly 'Read, Write, Edit, Bash'")
+if not {"Agent", "WebSearch", "WebFetch", "Glob", "Grep"}.issubset(disallowed("roadmap-writer")):
+    fail("roadmap-writer must disallow Agent, WebSearch, WebFetch, Glob, and Grep")
+if roadmap_writer.get("maxTurns") != 12:
+    fail("roadmap-writer maxTurns must be 12")
+if "permissionMode" in agent_defs.get("planning-lead", {}):
+    fail("planning-lead must not set permissionMode (plan mode would block its roadmap-writer dispatches)")
 
 for name in ["testing-lead", "test-runner"]:
     if "Edit" not in disallowed(name) or "Write" not in disallowed(name):
@@ -410,7 +421,7 @@ for d in sorted(SKILLS.iterdir()):
 for missing in EXPECTED_SKILLS - skill_names:
     fail(f"missing required skill: {missing}")
 
-for skill_name in ["handoff-protocol", "implementation-protocol", "planning-protocol", "research-protocol", "verification-protocol", "audit-protocol", "vault-protocol"]:
+for skill_name in ["handoff-protocol", "implementation-protocol", "planning-protocol", "research-protocol", "verification-protocol", "audit-protocol", "roadmap-protocol"]:
     data, _ = load_frontmatter(SKILLS / skill_name / "SKILL.md")
     if data.get("user-invocable") is not False:
         fail(f"internal protocol skill {skill_name}: user-invocable must be false")
@@ -436,7 +447,7 @@ expected_preloads = {
     "testing-lead": {"verification-protocol", "handoff-protocol"},
     "test-runner": {"verification-protocol"},
     "audit-lead": {"audit-protocol", "handoff-protocol"},
-    "vault-keeper": {"vault-protocol"},
+    "roadmap-writer": {"roadmap-protocol"},
 }
 for name, expected in expected_preloads.items():
     actual = set(agent_defs.get(name, {}).get("skills", []) or [])
@@ -524,13 +535,16 @@ for name in ["research-lead", "planning-lead", "implementation-lead", "testing-l
         if phrase not in text:
             fail(f"{name}: missing propagation/playbook phrase: {phrase}")
 
-vault_protocol_text = (SKILLS / "vault-protocol" / "SKILL.md").read_text(encoding="utf-8")
-for label, text in (("skills/vault-protocol", vault_protocol_text), ("orchestrator", orch_text)):
-    for phrase in ["VAULT OP", "vault-keeper"]:
+roadmap_protocol_text = (SKILLS / "roadmap-protocol" / "SKILL.md").read_text(encoding="utf-8")
+planning_lead_text = (AGENTS / "planning-lead.md").read_text(encoding="utf-8")
+for label, text in (("skills/roadmap-protocol", roadmap_protocol_text), ("orchestrator", orch_text)):
+    for phrase in ["ROADMAP OP", "roadmap-writer"]:
         if phrase not in text:
-            fail(f"{label} missing vault phrase: {phrase}")
-if "vault-keeper" not in task_rule_text or "VAULT OP" not in task_rule_text:
-    fail("task budget rule must document the vault-keeper exemption")
+            fail(f"{label} missing roadmap phrase: {phrase}")
+if "roadmap-writer" not in planning_lead_text or "ROADMAP OP" not in planning_lead_text:
+    fail("planning-lead must document dispatching roadmap-writer with a ROADMAP OP header")
+if "roadmap-writer" not in task_rule_text or "ROADMAP OP" not in task_rule_text:
+    fail("task budget rule must document the roadmap-writer exemption")
 
 # Audit/verification boundaries live in rules/30-stage-boundaries.md (rules/26 and rules/40 are gone).
 stage_rule = (RULES / "30-stage-boundaries.md").read_text(encoding="utf-8")
@@ -582,10 +596,10 @@ for stale in [
         fail(f"stale documentation phrase remains: {stale}")
 
 manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
-if "1.11.0" not in manifest_text:
-    fail("MANIFEST.txt does not document 1.11.0")
-for needed in ("UPGRADE-1.7.0.md", "UPGRADE-1.8.0.md", "UPGRADE-1.9.0.md", "UPGRADE-1.10.0.md", "UPGRADE-1.11.0.md", "agentctl.py",
-               "agentctl_check.py", "milestone_check.py", "milestone-planning", "milestone-run", "session-handoff"):
+if "1.12.0" not in manifest_text:
+    fail("MANIFEST.txt does not document 1.12.0")
+for needed in ("UPGRADE-1.7.0.md", "UPGRADE-1.8.0.md", "UPGRADE-1.9.0.md", "UPGRADE-1.10.0.md", "UPGRADE-1.11.0.md", "UPGRADE-1.12.0.md", "agentctl.py",
+               "agentctl_check.py", "milestone_check.py", "milestone-planning", "milestone-run", "session-handoff", "roadmap-writer", "roadmap_check.py", "roadmap_guard.py"):
     if needed not in manifest_text:
         fail(f"MANIFEST.txt does not reference {needed}")
 # 1.10.0 tone line: identical in CLAUDE.md and every agent definition.
@@ -605,20 +619,21 @@ for agent_path in sorted(AGENTS.glob("*.md")):
     if agent_path.stem in EXPECTED_AGENTS and VOICE_LINE not in agent_path.read_text(encoding="utf-8"):
         fail(f"agents/{agent_path.name} is missing the 1.11.0 voice line")
 
-# 1.11.0 roadmap-only vault: schema 4, the old task/issue notes, queue, tracker and `suggest` are gone from the
-# hooks, the keeper speaks the new op set, and cloud_infer only serves the agentctl repo jobs.
-vault_ctl_text = VAULT_CTL.read_text(encoding="utf-8") if VAULT_CTL.exists() else ""
-vault_guard_text = VAULT_GUARD.read_text(encoding="utf-8") if VAULT_GUARD.exists() else ""
-if not re.search(r"^VAULT_SCHEMA_VERSION\s*=\s*4(?![0-9])", vault_ctl_text, flags=re.M):
-    fail("vault_ctl.py must declare VAULT_SCHEMA_VERSION = 4 (roadmap-only vault)")
-for gone in ("suggest", "cloud_infer"):
-    if gone in vault_ctl_text or gone in vault_guard_text:
-        fail(f"vault_ctl.py/vault_guard.py must not reference {gone!r} (removed in 1.11.0)")
-keeper_text = (AGENTS / "vault-keeper.md").read_text(encoding="utf-8") if (AGENTS / "vault-keeper.md").exists() else ""
-if "VAULT OP: sync|roadmap|plan|wave Mn|finish Mn|update" not in keeper_text:
-    fail("vault-keeper.md must list the 1.11.0 ops: sync|roadmap|plan|wave Mn|finish Mn|update")
-if "project-vault/ROADMAP.md" not in keeper_text:
-    fail("vault-keeper.md must confine writes to project-vault/ROADMAP.md")
+# 1.12.0 vault removal: no vault/obsidian text in hooks, settings, or agents; the manifest describes ROADMAP.md.
+vault_scan = sorted((ROOT / "hooks").glob("*.py")) + sorted(AGENTS.glob("*.md")) + [ROOT / "settings.json"]
+vault_hits = [p.relative_to(PROJECT).as_posix() for p in vault_scan
+              if p.exists() and re.search(r"vault|obsidian", p.read_text(encoding="utf-8"), re.I)]
+if vault_hits:
+    fail("vault/obsidian text must not remain in hooks, settings, or agents (removed in 1.12.0): " + ", ".join(vault_hits))
+if "ROADMAP.md" not in manifest_text:
+    fail("MANIFEST.txt does not describe ROADMAP.md")
+writer_text = (AGENTS / "roadmap-writer.md").read_text(encoding="utf-8") if (AGENTS / "roadmap-writer.md").exists() else ""
+if "ROADMAP OP: add | plan Mn | mark Mn" not in writer_text:
+    fail("roadmap-writer.md must list the ops: add | plan Mn | mark Mn")
+if "6 lines" not in writer_text:
+    fail("roadmap-writer.md must cap its reply at 6 lines")
+if "hooks/roadmap_guard.py" not in writer_text:
+    fail("roadmap-writer.md must state that roadmap_guard.py confines its writes")
 cloud_infer_path = ROOT / "hooks" / "cloud_infer.py"
 cloud_infer_text = cloud_infer_path.read_text(encoding="utf-8") if cloud_infer_path.exists() else ""
 for gone in ("VAULT_TASKS", "<note>", "vault_guard"):
@@ -626,8 +641,6 @@ for gone in ("VAULT_TASKS", "<note>", "vault_guard"):
         fail(f"hooks/cloud_infer.py still carries the removed vault-note path ({gone!r})")
 if "cloud_infer" not in manifest_text:
     fail("MANIFEST.txt does not describe cloud_infer")
-if "vault" not in manifest_text.lower():
-    fail("MANIFEST.txt does not describe the project vault")
 
 # No bundled plugins and no Python caches in release tree.
 if list(ROOT.rglob("plugin.json")):
@@ -659,6 +672,6 @@ print(f"Required skills present: {len(EXPECTED_SKILLS)}; host extras permitted")
 print(f"Rules: {len(list(RULES.glob('*.md')))} total; required path-scoped rules validated")
 print(f"Required playbooks present: {len(EXPECTED_PLAYBOOKS)-1}; host extras permitted")
 print("Watchdogs: deterministic Agent guard + deterministic Stop guard + 1 SubagentStop prompt hook + SessionEnd cleanup")
-print("Vault: SessionStart/UserPromptSubmit vault_ctl hooks + vault_guard PreToolUse + vault-keeper leaf")
+print("Roadmap: roadmap_guard PreToolUse + roadmap-writer leaf + roadmap-protocol skill; no vault, no SessionStart/UserPromptSubmit hooks")
 print("MCP: Context7 inline in research-lead only; Playwright opt-in (docs/MCP.md); host .mcp.json permitted")
 print("Runtime: hard Agent graph/budget guard is tested separately by runtime_contracts.py")

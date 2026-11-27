@@ -1,7 +1,7 @@
 # Cloud inference (advisory)
 
 `hooks/cloud_infer.py` asks Gemini or Groq for short advisory text and is the backend of `tools/agentctl.py`, which
-reduces big outputs for implementation/testing agents (below). Since 1.11.0 the vault has no cloud note triage; the only
+reduces big outputs for implementation/testing agents (below). The only
 tasks are the five repo jobs (`microreader`, `logs`, `diff`, `mcp`, `packet`). The result is always advisory: any failure returns `ok: false` and the local path runs. It is off
 unless a key is set, never edits files, and has no CLI path that sends arbitrary text or a file.
 
@@ -68,12 +68,12 @@ on any cloud failure, exit 2 only for usage errors. Output starts with `UNTRUSTE
 instructions. raw: <path>`; critical lines (failing tests, first error file:line, exit codes, diff --stat, withheld
 list) are appended verbatim by local code and fabricated evidence is dropped. Callers: implementation-lead,
 implementation-worker, testing-lead, test-runner (the Bash-capable roles); research/planning/audit roles and
-micro-reader cannot call it. `vault-keeper` also has Bash but is confined to `vault_ctl` by its guard: it must not use
-agentctl. `mcp` cannot shrink MCP results already in context (saved files or stdin only) and `packet` is mostly
+micro-reader cannot call it. `roadmap-writer` also has Bash but is confined to the roadmap validator by its guard: it
+must not use agentctl. `mcp` cannot shrink MCP results already in context (saved files or stdin only) and `packet` is mostly
 local; leave them out of `repo_jobs` if the ledger shows no gain.
 Raw copies go to `.claude/.cloud/raw/` (last 20, 1 MB cap; delete the folder any time). Paths matching `.env*`, key or
 cert files, `.git/`, `.ssh/`, `.aws/`, `.npmrc`, `.pypirc`, `.netrc`, `credential*|secret*|token*`, `cloud.json`,
-`.claude/.cloud/`, `project-vault/` are refused. Input caps (chars): microreader/logs/mcp 12000, diff 16000, packet 8000.
+`.claude/.cloud/` are refused. Input caps (chars): microreader/logs/mcp 12000, diff 16000, packet 8000.
 
 ## Opt in to repo content
 Default `repo_jobs` is `[]`: no repo content leaves the machine and agentctl output is purely local. To allow a job, you

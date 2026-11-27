@@ -35,5 +35,4 @@
 
 ## Git
 Never discard, reset, overwrite, or rewrite user work or history, or force-push, without explicit authorization.
-Commit only when asked. Inspect the final diff before reporting; leave no temp artifacts. Exception:
-`vault_ctl.py` commits to branch `obsidian` (the `project-vault/` worktree), never the user's branches or index.
+Commit only when asked. Inspect the final diff before reporting; leave no temp artifacts.

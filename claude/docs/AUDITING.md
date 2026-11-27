@@ -53,4 +53,4 @@ duplicate or speculative findings, stop. Audit quality is not proportional to th
 findings produced.
 
 **Remediation is separate.** Audits stay report-only. Findings too large for an inline fix can be turned into new
-fix/perf Milestones in the vault's `ROADMAP.md` (`playbooks/milestone-run.md`) by a later, separate task.
+fix/perf Milestones in the project-root `ROADMAP.md` (`playbooks/milestone-run.md`) by a later, separate task.

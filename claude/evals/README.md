@@ -138,10 +138,9 @@ hygiene. Live Claude Code trace testing remains environment-dependent.
 ## 1.10.0 milestones
 
 `milestone_check.py` exercises the milestone/work-package layer offline in temp projects: seeding and migration,
-milestone creation flags, `wp-check`, `wp-ready`, `wp-set`, `roadmap`, `finish Mn`, the `vault_guard.py` path and
-subcommand allowance, and the `agent_guard.py` vault-keeper cap (16) and ops. Run with
-`py -3 -B evals/milestone_check.py`. Since 1.11.0 the same suites cover the ROADMAP-only schema 4 vault (`new-m`,
-`dissect`, `m-set`, lazy schema 3 -> 4 migration, keeper ops `sync|roadmap|plan|wave|finish`), and
+the root `ROADMAP.md` format validator (`tools/roadmap_check.py`: ids, cycles, matrix, WP rules, `--ready`), the
+`roadmap_guard.py` path and command allowance, and the `agent_guard.py` roadmap-writer cap (16) and ops
+(`add|plan Mn|mark Mn`). Run with `py -3 -B evals/milestone_check.py`. Since 1.12.0 the vault suites are gone;
 `runtime_contracts.py` and `structural_check.py` pin the current VERSION and the shared voice line in `CLAUDE.md` and every agent.
 
 ## 1.6.0 upgrader and context size
@@ -149,26 +148,20 @@ subcommand allowance, and the `agent_guard.py` vault-keeper cap (16) and ops. Ru
 `kit_upgrade_check.py` tests `tools/kit_upgrade.py` offline in temporary directories. `structural_check.py` asserts that
 always-loaded context (CLAUDE.md + unscoped rules) stays within 8,000 bytes.
 
-## 1.5.0 project-vault focus
+## 1.12.0 roadmap focus
 
-The offline suite exercises `vault_ctl.py` in temporary directories only (fresh repo, idempotent ensure, user-edit
-detection and snapshot commit, deleted-vault reattach, non-git and unborn-HEAD standalone mode, no-git mode, wrong-branch
-refusal, `CLAUDE_VAULT_DISABLE`, hook JSON and exit codes on a broken vault), the `agent_guard.py` vault exemption and
-cap, and the `vault_guard.py` write/Bash confinement. Without git the controller check reports INCONCLUSIVE (exit 2).
+Offline checks cover the `roadmap_check.py` validator, the `roadmap_guard.py` confinement, and the `agent_guard.py`
+roadmap-writer exemption and cap, in temporary directories only.
 
 Behaviours that cannot be tested offline and need a live Claude Code session:
-1. First session in a git project creates `project-vault/`, the `obsidian` branch, and an exclude entry, and the user's
-   `git status` stays clean.
-2. A QUESTION prompt records nothing in the vault; a TRIVIAL/SMALL request skips the vault flow; a big request becomes a planned Milestone in `ROADMAP.md` (`roadmap` op), is dissected (`plan`), run in waves, then closed with `finish Mn`.
-3. Editing `ROADMAP.md` or adding an Inbox bullet in Obsidian triggers a `vault-keeper` `sync` on the next prompt, which files
-   the bullet as a planned Milestone (`- -> M7`) and commits `user: edits in ...` before the Claude sync commit.
-4. Editing a dissected Milestone's WP rows yields `PLAN-CHANGED` after `wp-check`, and the new rows are used before work starts.
-5. A new prompt that interrupts unfinished work leaves the active Milestone as is (nothing is paused automatically); "continue" resumes it from the vault.
-6. A tester finding too big for an inline fix becomes a new fix-series Milestone (`M1000+`) in `ROADMAP.md`.
-7. `done` only appears after a testing PASS; FAIL/INCONCLUSIVE leaves the Milestone `blocked` or `in-progress` with a Log line.
-8. A real `vault-keeper` Write outside `project-vault/` or a Bash command other than `vault_ctl.py` is blocked.
-9. `CLAUDE_VAULT_DISABLE=1`, a missing git, and a corrupted vault each produce one user-visible line and no vault calls.
-10. The vault-keeper status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).
+1. A QUESTION prompt records nothing; a TRIVIAL/SMALL request skips the roadmap flow; a big request becomes a planned
+   Milestone in the root `ROADMAP.md` (writer `add`), is dissected (`plan Mn`), run in waves (`mark Mn`), then closed.
+2. Only `planning-lead` (add, plan Mn) and the main session (mark Mn) dispatch `roadmap-writer`; no other lead does, and
+   `planning-lead` returns only counts and one-sentence summaries to main.
+3. A tester finding too big for an inline fix becomes a new fix-series Milestone (`M1000+`) via writer `add`.
+4. An M becomes `done` only after the final `review/full` PASS; a WP failing after one rework is `blocked`.
+5. A real `roadmap-writer` Write outside `ROADMAP.md` or a Bash command other than the validator is blocked.
+6. The writer's status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).
 
 ## 1.4.2 policy focus
 
