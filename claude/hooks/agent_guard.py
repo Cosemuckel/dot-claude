@@ -55,7 +55,7 @@ CONTROL_MARKER = "ORCHESTRATION CONTROL"
 # `VAULT OP:` header instead of an ORCHESTRATION CONTROL block, and has its own per-prompt cap.
 VAULT_CHILD = "vault-keeper"
 VAULT_CALL_CAP = 16
-VAULT_OP_RE = re.compile(r"(?m)^VAULT OP: (sync|begin|update|finish|roadmap|plan|wave)\s*$")
+VAULT_OP_RE = re.compile(r"(?m)^VAULT OP: (sync|roadmap|plan|wave|finish|update)(?: M[1-9]\d*)?[ \t]*\r?$")
 
 
 def parse_control(text: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -99,7 +99,7 @@ def _child_type(tool_input: dict[str, Any]) -> str | None:
 def _evaluate_vault_call(prompt: str, state: dict[str, Any] | None) -> tuple[bool, str, dict[str, Any] | None]:
     """Admit a bookkeeping call without touching the descendant budget or the task class."""
     if not VAULT_OP_RE.search(prompt):
-        return False, "A vault-keeper call must contain a line `VAULT OP: sync|begin|update|finish|roadmap|plan|wave`.", state
+        return False, "A vault-keeper call must contain a line `VAULT OP: sync|roadmap|plan|wave|finish|update` (optionally followed by one milestone id such as M3).", state
     current = dict(state or {})
     used = int(current.get("vault_consumed", 0))
     if used >= VAULT_CALL_CAP:

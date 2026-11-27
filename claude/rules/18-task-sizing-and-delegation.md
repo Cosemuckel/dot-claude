@@ -13,7 +13,7 @@ class sets the budget of descendant agent calls per user prompt.
 Every descendant call counts; direct tool use inside a lead does not. `vault-keeper` calls are exempt: they carry a
 `VAULT OP:` header instead of the control block, capped at 16 per prompt.
 
-MODERATE/COMPLEX requests become Milestones and work packages; see the `milestone-planning` skill and `milestone-run` playbook.
+Big requests become Milestones in ROADMAP.md (`milestone-planning` skill, `milestone-run` playbook); TRIVIAL/SMALL skip the vault.
 
 ## Control block
 

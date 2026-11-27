@@ -8,7 +8,6 @@ Claude Code integration test; live trace verification remains environment-depend
 from __future__ import annotations
 
 import contextlib
-import http.server
 import importlib.util
 import inspect
 import json
@@ -20,7 +19,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 try:
@@ -336,10 +334,17 @@ def check_vault_guard() -> None:
     # Cap of 16 per prompt (1.10.0: milestone waves need more keeper calls).
     if guard.VAULT_CALL_CAP != 16:
         errors.append(f"VAULT_CALL_CAP should be 16, got {guard.VAULT_CALL_CAP}")
-    for op in ("sync", "begin", "update", "finish", "roadmap", "plan", "wave"):
+    # Schema 4 ops: sync|roadmap|plan|wave|finish|update, each optionally followed by one milestone id.
+    for op in ("sync", "update", "finish", "roadmap", "plan", "wave",
+               "wave M3", "finish M3", "plan M12", "roadmap M1", "update M7", "sync M2"):
         ok, reason, _ = guard.evaluate_agent_call(vault_agent_payload("orchestrator", f"VAULT OP: {op}"), None)
         if not ok:
             errors.append(f"agent guard rejected VAULT OP: {op}: {reason}")
+    for bad_op in ("begin", "begin M3", "wave M0", "wave M03", "wave M", "wave m3", "wave M3 M4", "wave M3x",
+                   "finish T-0001", "suggest", "queue", "tracker"):
+        ok, _, _ = guard.evaluate_agent_call(vault_agent_payload("orchestrator", f"VAULT OP: {bad_op}"), None)
+        if ok:
+            errors.append(f"agent guard accepted the retired/malformed VAULT OP: {bad_op}")
     state = None
     for i in range(guard.VAULT_CALL_CAP):
         ok, _, state = guard.evaluate_agent_call(vault_agent_payload("orchestrator", "VAULT OP: update"), state)
@@ -406,9 +411,13 @@ def temp_workspace():
 
 def check_vault_hook() -> None:
     hook = load_hook("vault_guard")
-    missing_subcommands = {"wp-check", "wp-ready", "wp-set", "roadmap", "finish"} - set(hook.SUBCOMMANDS)
+    missing_subcommands = {"status", "diff", "commit", "open", "log", "new-m", "dissect", "m-set", "wp-check", "wp-ready",
+                           "wp-set", "roadmap", "finish"} - set(hook.SUBCOMMANDS)
     if missing_subcommands:
-        errors.append(f"vault_guard SUBCOMMANDS lacks the 1.10.0 milestone commands: {sorted(missing_subcommands)}")
+        errors.append(f"vault_guard SUBCOMMANDS lacks the milestone commands: {sorted(missing_subcommands)}")
+    retired_subcommands = {"suggest", "queue", "tracker", "next-id", "log-event", "new"} & set(hook.SUBCOMMANDS)
+    if retired_subcommands:
+        errors.append(f"vault_guard SUBCOMMANDS still allows retired commands: {sorted(retired_subcommands)}")
     with temp_workspace() as project:
         (project / "project-vault").mkdir()
         (project / "src").mkdir()
@@ -416,7 +425,7 @@ def check_vault_hook() -> None:
         def verdict(tool, tool_input, agent="vault-keeper"):
             return hook.evaluate_vault_call(vault_hook_payload(tool, tool_input, project, agent), project)[0]
 
-        inside = str(project / "project-vault" / "tasks" / "T-0001-x.md")
+        inside = str(project / "project-vault" / "milestones" / "M1-x.md")
         for tool in ("Write", "Edit"):
             if not verdict(tool, {"file_path": inside}):
                 errors.append(f"vault guard blocked an in-vault {tool}")
@@ -436,8 +445,15 @@ def check_vault_hook() -> None:
                 errors.append(f"vault guard allowed a vault-keeper write to {target!r}")
         allowed_bash = [
             "py -3 .claude/hooks/vault_ctl.py status",
-            "py -3 .claude/hooks/vault_ctl.py commit --actor claude -m \"claude(start): T-0007 Fix login (it's #2)\"",
-            "py -3 .claude/hooks/vault_ctl.py next-id task",
+            "py -3 .claude/hooks/vault_ctl.py commit --actor claude -m \"claude(start): M7 Fix login (it's #2)\"",
+            "py -3 .claude/hooks/vault_ctl.py new-m -m \"Ship login\" --mtype build --series normal --depends-on M1,M2",
+            "py -3 .claude/hooks/vault_ctl.py dissect M3",
+            "py -3 .claude/hooks/vault_ctl.py m-set M3 --status in-progress",
+            "py -3 .claude/hooks/vault_ctl.py wp-check M3 --write",
+            "py -3 .claude/hooks/vault_ctl.py wp-ready M3",
+            "py -3 .claude/hooks/vault_ctl.py wp-set M3.WP1,M3.WP2 --status blocked",
+            "py -3 .claude/hooks/vault_ctl.py roadmap --write",
+            "py -3 .claude/hooks/vault_ctl.py finish M3 --status done",
         ]
         for command in allowed_bash:
             if not verdict("Bash", {"command": command}):
@@ -445,6 +461,14 @@ def check_vault_hook() -> None:
         blocked_bash = [
             "git status",
             "git -C project-vault reset --hard",
+            "py -3 .claude/hooks/vault_ctl.py suggest T-0001",
+            "py -3 .claude/hooks/vault_ctl.py queue",
+            "py -3 .claude/hooks/vault_ctl.py tracker",
+            "py -3 .claude/hooks/vault_ctl.py next-id task",
+            "py -3 .claude/hooks/vault_ctl.py log-event x",
+            "py -3 .claude/hooks/vault_ctl.py new --kind task -m \"x\"",
+            "py -3 .claude/hooks/vault_ctl.py new-m -m \"x\" --project C:/elsewhere",
+            "py -3 .claude/hooks/vault_ctl.py new-m -m \"x\"; rm -rf src",
             "py -3 .claude/hooks/vault_ctl.py status; rm -rf src",
             "py -3 .claude/hooks/vault_ctl.py status && echo x",
             "py -3 .claude/hooks/vault_ctl.py status | cat",
@@ -507,9 +531,22 @@ def _write_note(path: Path, text: str) -> None:
 
 
 def _note(note_id: str, title: str, status: str, parents: str = "[]") -> str:
+    """A schema 1-3 task or issue note; only used as a legacy fixture for the schema 4 migration."""
     kind = "issue" if note_id.startswith("I") else "task"
     return (f"---\ntype: {kind}\nid: {note_id}\ntitle: {title}\nstatus: {status}\nparents: {parents}\n"
             "related: []\ncreated: 2026-10-25T10:00\nsource: claude\n---\n## Problem\n## Log\n")
+
+
+def _seed_plain_vault(ctl, project: Path) -> Path:
+    """A freshly seeded schema 4 vault without git: seed files plus a synced manifest."""
+    vault = project / "project-vault"
+    ctl._write_seed_files(vault)
+    ctl._write_manifest(vault)
+    return vault
+
+
+def _roadmap_rows(ctl, vault: Path) -> dict[str, dict]:
+    return {m["id"]: m for m in ctl._load_roadmap(vault).milestones()}
 
 
 def _run_vault_cli(ctl: Path, project: Path, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
@@ -524,35 +561,43 @@ def check_vault_notes() -> None:
     ctl = load_hook("vault_ctl")
     with temp_workspace() as project:
         vault = project / "project-vault"
-        _write_note(vault / "Inbox.md", "# Inbox\n\n## user-new\n- fix the thing\n- ? unclear\n\n## processed\n- -> [[I-0001-a]]\n")
-        _write_note(vault / "issues" / "I-0001-login.md", _note("I-0001", "Login broken", "in-progress"))
-        _write_note(vault / "issues" / "I-0002-logout.md", _note("I-0002", "Logout broken", "done"))
-        _write_note(vault / "tasks" / "T-0001-fix.md",
-                    _note("T-0001", "Fix both", "paused", '["[[I-0001-login]]", "[[I-0002-logout]]"]'))
-        _write_note(vault / "tasks" / "T-0002-drop.md", _note("T-0002", "Dropped idea", "dropped", '["[[I-0001-login]]"]'))
+        ctl._write_seed_files(vault)
+        _write_note(vault / "Inbox.md", "# Inbox\n\n## user-new\n- fix the thing\n- ? unclear\n\n## processed\n- -> [[M1]]\n")
+        ctl._write_manifest(vault)
+        made = [ctl.create_milestone(project, "Login", "normal", "build", []),
+                ctl.create_milestone(project, "Logout", "normal", "build", ["M1"]),
+                ctl.create_milestone(project, "Reports", "normal", "build", ["M1"]),
+                ctl.create_milestone(project, "Audit", "normal", "audit", []),
+                ctl.create_milestone(project, "Hotfix", "fix", "fix", [])]
+        if [m["id"] for m in made] != ["M1", "M2", "M3", "M4", "M1000"]:
+            errors.append(f"milestone ids not allocated per series: {[m['id'] for m in made]}")
+        ctl.set_milestone_status(project, "M1", "in-progress")
+        ctl.set_milestone_status(project, "M3", "blocked")
+        ctl.finish_milestone(project, "M4", "dropped")
+        rows = _roadmap_rows(ctl, vault)
+        if rows["M2"]["depends_on"] != ["M1"] or rows["M1000"]["mtype"] != "fix" or rows["M4"]["status"] != "dropped":
+            errors.append("roadmap rows lost dependencies, mtype, or the dropped status")
         summary = ctl.open_items(project)
-        ids = {item["id"] for item in summary["open"]}
-        if ids != {"I-0001", "T-0001"}:
-            errors.append(f"vault open items wrong: {sorted(ids)}")
+        if [(item["id"], item["status"]) for item in summary["active"]] != [("M1", "in-progress"), ("M3", "blocked")]:
+            errors.append(f"vault active milestones wrong: {summary['active']}")
+        if (summary["next_milestone"] or {}).get("id") != "M1":
+            errors.append(f"an in-progress milestone must be resumed first: {summary['next_milestone']}")
         if summary["inbox_unprocessed"] != 1:
             errors.append(f"vault inbox count should ignore '?' bullets and processed items, got {summary['inbox_unprocessed']}")
-        if set(summary["resume"]) != {"I-0001", "T-0001"}:
-            errors.append(f"vault resume list wrong: {summary['resume']}")
-        if ctl.next_id(project, "task") != "T-0003" or ctl.next_id(project, "issue") != "I-0003":
-            errors.append("vault next-id did not return max+1")
-        tree = ctl.render_tracker(ctl.load_notes(project))
-        if tree.count("[[T-0001-fix]]") != 2:
-            errors.append("tracker must list a multi-parent task under each parent")
-        if "- [x] [[I-0002-logout]] (done)" not in tree or "- [-] [[T-0002-drop]] (dropped)" not in tree \
-                or "- [ ] [[I-0001-login]] (in-progress)" not in tree:
-            errors.append("tracker checkbox/status rendering is wrong")
-        _write_note(vault / "Overview.md", "# P\n\nprose\n\n## Progress\n\n<!-- tracker:start -->\nold\n<!-- tracker:end -->\n\ntail\n")
-        ctl.write_tracker(project)
-        text = (vault / "Overview.md").read_text(encoding="utf-8")
-        if "old" in text or "[[I-0001-login]]" not in text or "prose" not in text or "tail" not in text:
-            errors.append("tracker regeneration did not replace only the marked region")
+        if {"open", "resume"} & set(summary):
+            errors.append(f"open_items still reports the retired note-system keys: {sorted(summary)}")
+
+        def row(mid: str, status: str, deps: list, index: int) -> dict:
+            return {"id": mid, "status": status, "depends_on": deps, "title": f"{mid} title", "line_index": index}
+
+        pick = ctl.next_milestone([row("M1", "done", [], 0), row("M2", "planned", ["M1"], 1), row("M3", "planned", ["M2"], 2),
+                                   row("M4", "blocked", [], 3), row("M5", "planned", ["M1"], 4)])
+        if (pick or {}).get("id") != "M2":
+            errors.append(f"next milestone should be the lowest planned one with every dependency done, got {pick}")
+        if ctl.next_milestone([row("M1", "planned", ["M2"], 0), row("M2", "planned", ["M1"], 1)]) is not None:
+            errors.append("a dependency cycle must leave no next milestone")
         meta = ctl.parse_frontmatter('---\ntitle: "Quoted: title"\nparents: ["[[A-1]]", "[[B-2]]"]\n---\nbody')
-        if meta.get("title") != "Quoted: title" or ctl._wikilinks(meta.get("parents", "")) != ["A-1", "B-2"]:
+        if meta.get("title") != "Quoted: title" or ctl._list_field(meta.get("parents", "")) != ["A-1", "B-2"]:
             errors.append("vault frontmatter parser mishandled quotes or inline lists")
 
 
@@ -631,6 +676,17 @@ def check_vault_ctl() -> None:
                 errors.append(f"vault log should hold exactly the boot commit, got {history}")
             if sorted(_git(vault, "ls-files").stdout.split()) != [".gitignore", ".vault-schema", "Inbox.md", "Overview.md", "ROADMAP.md"]:
                 errors.append("vault seed files are not exactly .gitignore, .vault-schema, Inbox.md, Overview.md, ROADMAP.md")
+            if (vault / ".vault-schema").read_text(encoding="utf-8").strip() != "4":
+                errors.append("a fresh vault must be born at schema 4")
+            retired_dirs = [name for name in ("tasks", "issues", "milestones", "views") if (vault / name).exists()]
+            if retired_dirs:
+                errors.append(f"a fresh vault must not hold the retired schema 1-3 folders: {retired_dirs}")
+            overview_text = (vault / "Overview.md").read_text(encoding="utf-8")
+            if "tracker:" in overview_text or "## Progress" in overview_text:
+                errors.append("a fresh Overview.md must be prose only (no tracker region)")
+            roadmap_text = (vault / "ROADMAP.md").read_text(encoding="utf-8")
+            if ctl.LIST_START not in roadmap_text or ctl.MATRIX_START not in roadmap_text:
+                errors.append("a fresh ROADMAP.md must carry the milestone list and matrix markers")
             if ctl.ensure(project)["state"] != "existing":
                 errors.append("second ensure must be idempotent (state=existing)")
             if _git(vault, "log", "--format=%s").stdout.splitlines() != history:
@@ -655,9 +711,12 @@ def check_vault_ctl() -> None:
             code, text = ctl.commit(project, "claude", "claude(organize): noop")
             if code != 0 or text != "nothing-to-commit":
                 errors.append(f"empty claude commit should report nothing-to-commit, got {code} {text!r}")
-            _write_note(vault / "tasks" / "T-0001-x.md", _note("T-0001", "X", "in-progress"))
-            code, _ = ctl.commit(project, "claude", "claude(start): T-0001 X")
-            if code != 0 or _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(start): T-0001 X":
+            created = ctl.create_milestone(project, "X", "normal", "build", [])
+            if created["id"] != "M1" or _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(new-m): M1 X"                     or _git(vault, "status", "--porcelain").stdout.strip():
+                errors.append(f"new-m must add M1 and leave the vault committed as claude(new-m): {created}")
+            _write_note(vault / "Notes.md", "# notes\n")
+            code, _ = ctl.commit(project, "claude", "claude(organize): notes")
+            if code != 0 or _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(organize): notes":
                 errors.append("claude commit did not record the expected message")
             if _git(project, "rev-parse", "HEAD").stdout.strip() != head_before \
                     or _git(project, "status", "--porcelain").stdout != status_before:
@@ -669,12 +728,16 @@ def check_vault_ctl() -> None:
             if info["state"] != "reattached":
                 errors.append(f"deleted vault directory should reattach, got {info}")
             elif len(_git(vault, "log", "--format=%h").stdout.split()) != commits_before \
-                    or not (vault / "tasks" / "T-0001-x.md").exists():
-                errors.append("reattached vault lost history or files")
+                    or list(_roadmap_rows(ctl, vault)) != ["M1"]:
+                errors.append("reattached vault lost history or the roadmap")
 
             line = ctl.build_session_start(project)
-            if not line.startswith("VAULT: existing | dirty=0 | open=1") or "OPEN: T-0001 in-progress X" not in line:
+            if not line.startswith("VAULT: existing | dirty=0 | active=0 | inbox=0")                     or "NEXT-M: M1 planned X" not in line or "M-ACTIVE:" in line or "OPEN:" in line or "open=" in line:
                 errors.append(f"session-start summary unexpected: {line!r}")
+            ctl.set_milestone_status(project, "M1", "in-progress")
+            line = ctl.build_session_start(project)
+            if not line.startswith("VAULT: existing | dirty=0 | active=1 | inbox=0")                     or "M-ACTIVE: M1 in-progress X" not in line or "NEXT-M: M1 in-progress X" not in line                     or "OPEN:" in line or "open=" in line:
+                errors.append(f"session-start summary with an active milestone unexpected: {line!r}")
 
         # Standalone nested repo: not a git repo, and unborn HEAD.
         with temp_workspace() as project:
@@ -755,7 +818,7 @@ def check_vault_guard_scope() -> None:
     ctl_path = ROOT / "hooks" / "vault_ctl.py"
     with temp_workspace() as project, temp_workspace() as outside:
         vault = project / "project-vault"
-        (vault / "tasks").mkdir(parents=True)
+        vault.mkdir(parents=True)
         (vault / ".git").mkdir()
         (project / "src").mkdir()
         (outside / "secret.md").write_text("x", encoding="utf-8")
@@ -765,13 +828,13 @@ def check_vault_guard_scope() -> None:
 
         v = str(vault)
         allowed = [
-            ("Read", {"file_path": v + "/tasks/T-0001-x.md"}),
+            ("Read", {"file_path": v + "/ROADMAP.md"}),
             ("Read", {"file_path": "project-vault/Inbox.md"}),
             ("Grep", {"pattern": "status", "path": v}),
-            ("Grep", {"pattern": "status", "path": "project-vault/tasks"}),
-            ("Glob", {"pattern": "tasks/*.md", "path": v}),
+            ("Grep", {"pattern": "status", "path": "project-vault/events"}),
+            ("Glob", {"pattern": "archive/**/*.md", "path": v}),
             ("Glob", {"pattern": "**/*.md", "path": "project-vault"}),
-            ("Write", {"file_path": v + "/tasks/T-0002-y.md"}),
+            ("Write", {"file_path": v + "/ROADMAP.md"}),
         ]
         for tool, tool_input in allowed:
             if not verdict(tool, tool_input):
@@ -821,9 +884,9 @@ def check_vault_guard_scope() -> None:
                 link.unlink()
 
         controller = ".claude/hooks/vault_ctl.py"
-        for command in (f"py -3 {controller} new --kind task --status in-progress -m \"Fix login\"",
+        for command in (f"py -3 {controller} new-m --mtype fix --series fix -m \"Fix login\"",
                         f"py -3 {project.as_posix()}/{controller} status",
-                        f"py -3 {controller} commit --actor claude -m \"claude(new): T-0001 Fix\""):
+                        f"py -3 {controller} commit --actor claude -m \"claude(new-m): M1 Fix\""):
             if not verdict("Bash", {"command": command}):
                 errors.append(f"vault guard blocked legitimate command {command!r}")
         for command in (f"py -3 {controller} --pro {outside} status",
@@ -831,7 +894,9 @@ def check_vault_guard_scope() -> None:
                         f"py -3 {controller} --project={outside} status",
                         f"py -3 {controller} status --pro x",
                         f"py -3 {controller} status --pr x",
-                        f"py -3 {controller} new --kind task --project x",
+                        f"py -3 {controller} new-m -m \"x\" --project x",
+                        f"py -3 {controller} new --kind task -m \"x\"",
+                        f"py -3 {controller} session-start",
                         f"py -3 {controller}",
                         f"py -3 {controller} ensure",
                         f"py -3 {controller} status\nid",
@@ -927,22 +992,22 @@ def check_vault_plain_manifest() -> None:
                 _write_note(vault / rel, "ui state")
             if dirty():
                 errors.append(f"ignored paths must not make a plain vault dirty: {dirty()}")
-            _write_note(vault / "tasks" / "T-0001-a.md", "aaaa")
-            if dirty() != ["tasks/T-0001-a.md"]:
+            _write_note(vault / "notes" / "a.md", "aaaa")
+            if dirty() != ["notes/a.md"]:
                 errors.append(f"added file not detected: {dirty()}")
             ctl.commit(project, "user", None)
             if dirty():
                 errors.append("commit did not sync the plain vault")
-            _write_note(vault / "tasks" / "T-0001-a.md", "bbbb")  # same size, different content
-            if dirty() != ["tasks/T-0001-a.md"]:
+            _write_note(vault / "notes" / "a.md", "bbbb")  # same size, different content
+            if dirty() != ["notes/a.md"]:
                 errors.append(f"same-size modification not detected: {dirty()}")
             ctl.commit(project, "user", None)
-            (vault / "tasks" / "T-0001-a.md").rename(vault / "tasks" / "T-0001-b.md")
-            if dirty() != ["tasks/T-0001-a.md", "tasks/T-0001-b.md"]:
+            (vault / "notes" / "a.md").rename(vault / "notes" / "b.md")
+            if dirty() != ["notes/a.md", "notes/b.md"]:
                 errors.append(f"rename not reported as delete plus add: {dirty()}")
             ctl.commit(project, "user", None)
-            (vault / "tasks" / "T-0001-b.md").unlink()
-            if dirty() != ["tasks/T-0001-b.md"]:
+            (vault / "notes" / "b.md").unlink()
+            if dirty() != ["notes/b.md"]:
                 errors.append(f"deletion not detected: {dirty()}")
             ctl.commit(project, "user", None)
             if dirty():
@@ -1000,40 +1065,41 @@ def check_vault_new_and_lock() -> None:
             except ctl.VaultError:
                 pass
 
-        # 20 concurrent `new` processes against a no-git vault.
+        # 20 concurrent `new-m` processes against a no-git vault: normal and fix series interleaved.
         with temp_workspace() as project:
-            vault = project / "project-vault"
-            ctl._write_seed_files(vault)
-            ctl._write_manifest(vault)
+            vault = _seed_plain_vault(ctl, project)
             env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_VAULT_DISABLE", "CLAUDE_PROJECT_DIR"}}
             procs = []
             for index in range(20):
-                kind = "task" if index % 2 else "issue"
+                series = ["--series", "fix"] if index % 2 else []
                 procs.append(subprocess.Popen(
-                    [sys.executable, str(script), "--project", str(project), "new", "--kind", kind, "-m", f"Concurrent {index}"],
+                    [sys.executable, str(script), "--project", str(project), "new-m", "-m", f"Concurrent {index}", *series],
                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env))
             ids = []
             for proc in procs:
                 out, err = proc.communicate(timeout=180)
                 if proc.returncode != 0:
-                    errors.append(f"concurrent `new` failed: {err.strip()[-200:]}")
+                    errors.append(f"concurrent `new-m` failed: {err.strip()[-200:]}")
                 else:
                     ids.append(json.loads(out)["id"])
-            if sorted(ids) != sorted({f"T-{n:04d}" for n in range(1, 11)} | {f"I-{n:04d}" for n in range(1, 11)}):
-                errors.append(f"concurrent `new` ids not unique and contiguous: {sorted(ids)}")
-            notes = list((vault / "tasks").glob("T-*.md")) + list((vault / "issues").glob("I-*.md"))
-            if len(notes) != 20 or any(not ctl.parse_frontmatter(p.read_text(encoding="utf-8")).get("id") for p in notes):
-                errors.append("concurrent `new` lost or corrupted notes")
+            expected_ids = [f"M{n}" for n in range(1, 11)] + [f"M{n}" for n in range(1000, 1010)]
+            if sorted(ids) != sorted(expected_ids):
+                errors.append(f"concurrent `new-m` ids not unique and contiguous per series: {sorted(ids)}")
+            roadmap = ctl._load_roadmap(vault)
+            rows = roadmap.milestones()
+            if sorted(m["id"] for m in rows) != sorted(expected_ids) or ctl._list_problems(roadmap, rows):
+                errors.append("concurrent `new-m` lost or corrupted roadmap rows")
             leftovers = [p.name for p in vault.rglob("*") if ".tmp-" in p.name or p.name.startswith(".vault.lock")]
             if leftovers:
-                errors.append(f"concurrent `new` left temp/lock files: {leftovers}")
+                errors.append(f"concurrent `new-m` left temp/lock files: {leftovers}")
             if ctl.status(project)["count"] != 0:
-                errors.append("plain vault should be synced after `new`")
-            # `new` refuses to swallow user edits into its own sync.
+                errors.append("plain vault should be synced after `new-m`")
+            # A dirty vault defers: the milestone is written but user edits are never swept into Claude's sync.
             _write_note(vault / "Inbox.md", "# Inbox\nuser edit\n")
-            proc = _run_vault_cli(script, project, "new", "--kind", "task", "-m", "Blocked")
-            if proc.returncode == 0 or "uncommitted" not in proc.stderr:
-                errors.append("`new` must refuse while the vault has uncommitted user edits")
+            proc = _run_vault_cli(script, project, "new-m", "-m", "Deferred")
+            deferred = json.loads(proc.stdout) if proc.returncode == 0 else {}
+            if deferred.get("commit") != "deferred" or "Inbox.md" not in ctl.status(project)["dirty"]:
+                errors.append(f"`new-m` must defer while the vault has uncommitted user edits: {proc.stdout!r} {proc.stderr.strip()}")
 
         if shutil.which("git") is not None:
             with temp_workspace() as project:
@@ -1043,110 +1109,46 @@ def check_vault_new_and_lock() -> None:
                 _git(project, "commit", "-q", "-m", "init")
                 ctl.ensure(project)
                 vault = project / "project-vault"
-                first = _run_vault_cli(script, project, "new", "--kind", "issue", "-m", "Login broken")
-                second = _run_vault_cli(script, project, "new", "--kind", "task", "--parent", "I-0001", "-m", "Fix login")
+                first = _run_vault_cli(script, project, "new-m", "-m", "Login broken")
+                second = _run_vault_cli(script, project, "new-m", "-m", "Fix login", "--mtype", "audit", "--depends-on", "M1")
                 if first.returncode != 0 or second.returncode != 0:
-                    errors.append(f"git-mode `new` failed: {first.stderr.strip()} {second.stderr.strip()}")
+                    errors.append(f"git-mode `new-m` failed: {first.stderr.strip()} {second.stderr.strip()}")
                 else:
-                    task = next((vault / "tasks").glob("T-0001-*.md"), None)
-                    meta = ctl.parse_frontmatter(task.read_text(encoding="utf-8")) if task else {}
-                    if meta.get("parents") != '["[[I-0001-login-broken]]"]' or meta.get("status") != "in-progress":
-                        errors.append(f"git-mode `new` wrote unexpected frontmatter: {meta}")
-                    if _git(vault, "status", "--porcelain").stdout.strip() or \
-                            _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(new): T-0001 Fix login":
-                        errors.append("git-mode `new` must leave the vault committed")
+                    rows = _roadmap_rows(ctl, vault)
+                    if list(rows) != ["M1", "M2"] or rows["M2"]["depends_on"] != ["M1"] or rows["M2"]["mtype"] != "audit"                             or rows["M2"]["status"] != "planned":
+                        errors.append(f"git-mode `new-m` wrote unexpected roadmap rows: {rows}")
+                    if _git(vault, "status", "--porcelain").stdout.strip() or                             _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(new-m): M2 Fix login":
+                        errors.append("git-mode `new-m` must leave the vault committed")
                 _write_note(vault / "Inbox.md", "# Inbox\nuser edit\n")
-                if _run_vault_cli(script, project, "new", "--kind", "task", "-m", "Blocked").returncode == 0:
-                    errors.append("git-mode `new` must refuse while the vault is dirty")
+                head = _git(vault, "rev-parse", "HEAD").stdout.strip()
+                proc = _run_vault_cli(script, project, "new-m", "-m", "Blocked")
+                deferred = json.loads(proc.stdout) if proc.returncode == 0 else {}
+                if deferred.get("commit") != "deferred" or _git(vault, "rev-parse", "HEAD").stdout.strip() != head                         or _git(vault, "status", "--porcelain").stdout.split() == []:
+                    errors.append("git-mode `new-m` must defer (no commit) while the vault is dirty")
     finally:
         if saved is not None:
             os.environ["CLAUDE_VAULT_DISABLE"] = saved
 
 
-def _scheduling_note(note_id: str, status: str, deps: tuple = (), scope: list | None = None, priority: str = "",
-                     related: str = "[]") -> str:
-    kind = "issue" if note_id.startswith("I") else "task"
-    lines = [f"type: {kind}", f"id: {note_id}", f"title: {note_id} title", f"status: {status}", "parents: []",
-             f"related: {related}"]
-    if deps:
-        lines.append("depends_on: [" + ", ".join(f'"{d}"' for d in deps) + "]")
-    if priority:
-        lines.append(f"priority: {priority}")
-    if scope is not None:
-        lines.append("write_scope: [" + ", ".join(f'"{s}"' for s in scope) + "]")
-    return "---\n" + "\n".join(lines) + "\ncreated: 2026-10-25T10:00\nsource: claude\n---\n## Problem\n## Log\n"
-
-
-def _queue_of(ctl, project: Path) -> tuple[dict, dict]:
-    result = ctl.compute_queue(ctl.load_notes(project))
-    return {row["id"]: row["derived"] for row in result["queue"]}, result
-
-
-def check_vault_v2() -> None:
+def check_vault_schema4() -> None:
     ctl = load_hook("vault_ctl")
     script = ROOT / "hooks" / "vault_ctl.py"
     saved = os.environ.pop("CLAUDE_VAULT_DISABLE", None)
     try:
-        def put(project: Path, *notes: tuple) -> None:
-            for args in notes:
-                _write_note(project / "project-vault" / "tasks" / f"{args[0]}-x.md", _scheduling_note(*args))
-
-        # Dependency graph: ready vs waiting; `related` never blocks; planned is not auto-queued.
-        with temp_workspace() as project:
-            put(project,
-                ("T-0001", "done", (), []), ("T-0002", "queued", ("T-0001",), ["src/a"]),
-                ("T-0003", "queued", ("T-0002",), ["src/b"]), ("T-0004", "queued", ("T-0099",), ["lib"]),
-                ("T-0005", "queued", ("T-0006",), ["c5"]), ("T-0006", "queued", ("T-0005",), ["c6"]),
-                ("T-0007", "queued", (), ["docs"], "", '["[[T-0003-x]]"]'),
-                ("T-0008", "planned", (), ["other"]), ("T-0009", "queued", ("T-0008",), ["other2"]))
-            state, result = _queue_of(ctl, project)
-            expected = {"T-0002": "ready", "T-0003": "waiting-dependency", "T-0004": "waiting-dependency",
-                        "T-0005": "waiting-dependency", "T-0006": "waiting-dependency", "T-0007": "ready",
-                        "T-0009": "waiting-dependency"}
-            if state != expected:
-                errors.append(f"vault queue derived states wrong: {state}")
-            problems = " | ".join(result["problems"])
-            if "T-0004 depends on missing T-0099" not in problems or "cycle: T-0005 -> T-0006 -> T-0005" not in problems:
-                errors.append(f"vault queue did not report the missing dependency and the cycle: {problems!r}")
-            proc = _run_vault_cli(script, project, "queue")
-            if proc.returncode != 0 or json.loads(proc.stdout)["counts"]["ready"] != 2:
-                errors.append(f"`queue` CLI failed or miscounted: {proc.stdout!r} {proc.stderr.strip()}")
-            (project / "project-vault" / "tasks" / "T-0002-x.md").write_text(
-                _scheduling_note("T-0002", "done", ("T-0001",), ["src/a"]), encoding="utf-8")
-            if _queue_of(ctl, project)[0].get("T-0003") != "ready":
-                errors.append("completing a dependency did not unlock its dependent")
-
-        # Write-scope conflicts and serial (empty-scope) behavior, priority order.
-        with temp_workspace() as project:
-            put(project,
-                ("T-0010", "in-progress", (), ["src"]), ("T-0011", "queued", (), ["src/app"]),
-                ("T-0012", "queued", (), ["docs"]), ("T-0013", "queued", (), ["docs/guide"]),
-                ("T-0014", "queued", (), []), ("T-0015", "queued", (), ["srcother"], "low"),
-                ("T-0016", "queued", (), ["lib"], "urgent"), ("T-0017", "in-progress", (), ["zzz"]))
-            state, _ = _queue_of(ctl, project)
-            expected = {"T-0011": "waiting-conflict", "T-0012": "ready", "T-0013": "waiting-conflict",
-                        "T-0014": "waiting-conflict", "T-0015": "ready", "T-0016": "ready"}
-            if state != expected:
-                errors.append(f"vault write_scope conflict states wrong: {state}")
-        with temp_workspace() as project:
-            put(project, ("T-0020", "queued", (), []), ("T-0021", "queued", (), ["docs"]),
-                ("T-0022", "queued", (), ["."], "urgent"))
-            state, result = _queue_of(ctl, project)
-            if [r["id"] for r in result["queue"]] != ["T-0022", "T-0020", "T-0021"] or \
-                    list(state.values()) != ["ready", "waiting-conflict", "waiting-conflict"]:
-                errors.append(f"vault empty-scope/root-scope serial behavior wrong: {result['queue']}")
-
-        # v1 notes stay valid; a v1 vault migrates once and only adds the marker and folders.
+        # A schema 1 vault migrates once to schema 4; task/issue notes, views and events are never touched.
         with temp_workspace() as project:
             vault = project / "project-vault"
             ctl._write_seed_files(vault, fresh=False)
-            v1 = _note("T-0001", "Old task", "paused", '["[[I-0001-old]]"]')
-            _write_note(vault / "tasks" / "T-0001-old.md", v1)
-            _write_note(vault / "issues" / "I-0001-old.md", _note("I-0001", "Old issue", "in-progress"))
+            legacy_files = {
+                "tasks/T-0001-old.md": _note("T-0001", "Old task", "paused", '["[[I-0001-old]]"]'),
+                "issues/I-0001-old.md": _note("I-0001", "Old issue", "in-progress"),
+                "views/queue.md": "# queue\n",
+                "events/events.jsonl": '{"id": "E-000001"}\n',
+            }
+            for rel, text in legacy_files.items():
+                _write_note(vault / rel, text)
             ctl._write_manifest(vault)
-            old = ctl.load_notes(project)
-            if any(n["depends_on"] or n["write_scope"] or n["priority"] for n in old):
-                errors.append("v1 notes gained scheduling fields when parsed")
+            before = {rel: (vault / rel).read_bytes() for rel in legacy_files}
             saved_path = os.environ.get("PATH", "")
             with temp_workspace() as no_git_bin:
                 os.environ["PATH"] = str(no_git_bin)  # plain (no-git) vault: manifest-based change detection
@@ -1155,90 +1157,111 @@ def check_vault_v2() -> None:
                     again = ctl.ensure(project)
                 finally:
                     os.environ["PATH"] = saved_path
-            if info.get("migrated") != "schema 3" or (vault / ".vault-schema").read_text(encoding="utf-8").strip() != "3" \
-                    or not (vault / "events").is_dir() or not (vault / "views").is_dir() \
-                    or not (vault / "milestones").is_dir() or not (vault / "ROADMAP.md").is_file():
-                errors.append(f"v1 -> v3 migration did not add the marker, folders and ROADMAP.md: {info}")
-            if (vault / "tasks" / "T-0001-old.md").read_text(encoding="utf-8") != v1 or ctl.load_notes(project) != old:
-                errors.append("migration altered v1 notes")
+            if info.get("migrated") != "schema 4" or (vault / ".vault-schema").read_text(encoding="utf-8").strip() != "4" \
+                    or not (vault / "ROADMAP.md").is_file() or ctl.LIST_START not in (vault / "ROADMAP.md").read_text(encoding="utf-8"):
+                errors.append(f"schema 1 -> 4 migration did not add the marker and a ROADMAP.md with the milestone list: {info}")
+            if any((vault / rel).read_bytes() != data for rel, data in before.items()):
+                errors.append("migration altered legacy tasks/issues/views/events files")
+            if (vault / "milestones").exists() or _roadmap_rows(ctl, vault):
+                errors.append("migrating a vault without schema 3 milestones must not invent milestones")
             if "migrated" in again or ctl.status(project)["count"] != 0:
                 errors.append("second ensure re-ran the migration or left the vault dirty")
-            if ctl.compute_queue(old)["queue"] or ctl.open_items(project)["resume"] != ["I-0001", "T-0001"]:
-                errors.append("v1 notes behave differently after migration")
 
-        # `new` flags, events, multiple in-progress, queue view regeneration (plain vault).
+        # A schema 3 vault folds its milestone files into ROADMAP.md and archives them.
         with temp_workspace() as project:
             vault = project / "project-vault"
-            ctl._write_seed_files(vault)
+            ctl._write_seed_files(vault, fresh=False)
+            _write_note(vault / ".vault-schema", "3\n")
+            _write_note(vault / "ROADMAP.md", "# Roadmap\n\nUSER_PROSE_A\n\n<!-- roadmap:start -->\nOLDREGION\n<!-- roadmap:end -->\n\nUSER_PROSE_B\n")
+            for stem, mid, status, deps in (("M1-login", "M1", "done", "[]"), ("M2-reports", "M2", "planned", '["M1"]')):
+                _write_note(vault / "milestones" / f"{stem}.md",
+                            f"---\ntype: milestone\nid: {mid}\ntitle: {stem}\nstatus: {status}\nmtype: build\ndepends_on: {deps}\n---\n"
+                            "## Scope\nsrc/auth\n\n## Log\n- 2026-10-01T10:00 created\n")
             ctl._write_manifest(vault)
-            first = _run_vault_cli(script, project, "new", "--kind", "task", "--status", "in-progress", "-m", "Alpha")
-            second = _run_vault_cli(script, project, "new", "--kind", "task", "--status", "in-progress", "-m", "Beta",
-                                    "--write-scope", "src/b")
-            third = _run_vault_cli(script, project, "new", "--kind", "task", "--status", "queued", "-m", "Gamma",
-                                   "--depends-on", "T-0001,T-0002", "--priority", "high", "--milestone", "v2.0",
-                                   "--write-scope", "docs,lib/x")
-            if first.returncode or second.returncode or third.returncode:
-                errors.append(f"`new` with scheduling flags failed: {first.stderr} {second.stderr} {third.stderr}")
-                return
-            statuses = {n["id"]: n["status"] for n in ctl.load_notes(project)}
-            if statuses != {"T-0001": "in-progress", "T-0002": "in-progress", "T-0003": "queued"}:
-                errors.append(f"several in-progress notes were not kept: {statuses}")
-            gamma = next(n for n in ctl.load_notes(project) if n["id"] == "T-0003")
-            if (gamma["depends_on"], gamma["priority"], gamma["milestone"], gamma["write_scope"]) != \
-                    (["T-0001", "T-0002"], "high", "v2.0", ["docs", "lib/x"]):
-                errors.append(f"`new` wrote unexpected scheduling fields: {gamma}")
-            for bad in (("--depends-on", "T-0099"), ("--priority", "huge"), ("--write-scope", "../x"),
-                        ("--write-scope", "/abs"), ("--milestone", "a b!")):
-                if _run_vault_cli(script, project, "new", "--kind", "task", "-m", "Bad", *bad).returncode == 0:
-                    errors.append(f"`new` accepted invalid {bad}")
-            events_path = vault / "events" / "events.jsonl"
-            logged = _run_vault_cli(script, project, "log-event", "--entity", "T-0001", "--type", "paused",
-                                    "--actor", "user", "--from", "in-progress", "--to", "paused", "-m", "User paused")
-            rejected = [_run_vault_cli(script, project, "log-event", "--entity", "T-0099", "--type", "x", "--actor", "user",
-                                       "-m", "s"),
-                        _run_vault_cli(script, project, "log-event", "--entity", "T-0001", "--type", "x", "--actor", "bob",
-                                       "-m", "s"),
-                        _run_vault_cli(script, project, "log-event", "--entity", "T-0001", "--type", "x", "--actor", "user",
-                                       "--to", "flying", "-m", "s")]
-            if logged.returncode or any(proc.returncode == 0 for proc in rejected):
-                errors.append("`log-event` rejected a valid event or accepted an invalid one")
-            events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()]
-            keys = {"id", "ts", "entity", "type", "actor", "from", "to", "summary"}
-            if [e["id"] for e in events] != ["E-000001", "E-000002", "E-000003", "E-000004"] or \
-                    any(set(e) != keys for e in events) or \
-                    [(e["entity"], e["type"]) for e in events] != [("T-0001", "created"), ("T-0002", "created"),
-                                                                    ("T-0003", "created"), ("T-0001", "paused")]:
-                errors.append(f"events were not appended exactly once per operation: {events}")
-            if ctl.status(project)["count"] != 0:
-                errors.append("`log-event` should leave a clean plain vault synced")
+            saved_path = os.environ.get("PATH", "")
+            with temp_workspace() as no_git_bin:
+                os.environ["PATH"] = str(no_git_bin)
+                try:
+                    info = ctl.ensure(project)
+                finally:
+                    os.environ["PATH"] = saved_path
+            rows = _roadmap_rows(ctl, vault)
+            text = (vault / "ROADMAP.md").read_text(encoding="utf-8") if (vault / "ROADMAP.md").is_file() else ""
+            if info.get("migrated") != "schema 4" or (vault / ".vault-schema").read_text(encoding="utf-8").strip() != "4":
+                errors.append(f"schema 3 -> 4 migration did not run: {info}")
+            if sorted(rows) != ["M1", "M2"] or rows["M1"]["status"] != "done" or rows["M2"]["depends_on"] != ["M1"]:
+                errors.append(f"schema 3 milestones were not folded into the roadmap list: {rows}")
+            if "USER_PROSE_A" not in text or "USER_PROSE_B" not in text or "OLDREGION" in text:
+                errors.append("schema 3 migration must keep user prose and drop only the old generated region")
+            archived = vault / "archive" / "schema3" / "milestones"
+            if (vault / "milestones").exists() or sorted(path.name for path in archived.glob("*.md")) != ["M1-login.md", "M2-reports.md"]:
+                errors.append("schema 3 milestone files were not archived to archive/schema3/milestones/")
 
-            (vault / "tasks" / "T-0001-alpha.md").write_text(
-                (vault / "tasks" / "T-0001-alpha.md").read_text(encoding="utf-8").replace(
-                    "status: in-progress", "status: done"), encoding="utf-8")
+        # CLI behavior on a plain schema 4 vault: ids, rows, events, validation, roadmap, retired commands.
+        with temp_workspace() as project:
+            vault = _seed_plain_vault(ctl, project)
+            first = _run_vault_cli(script, project, "new-m", "-m", "Alpha")
+            second = _run_vault_cli(script, project, "new-m", "-m", "Beta", "--mtype", "audit", "--depends-on", "M1")
+            third = _run_vault_cli(script, project, "new-m", "-m", "Gamma", "--series", "fix", "--depends-on", "M1,M2")
+            if first.returncode or second.returncode or third.returncode:
+                errors.append(f"`new-m` failed: {first.stderr} {second.stderr} {third.stderr}")
+                return
+            rows = _roadmap_rows(ctl, vault)
+            if list(rows) != ["M1", "M2", "M1000"] or rows["M2"]["mtype"] != "audit" or rows["M1000"]["mtype"] != "fix" \
+                    or rows["M1000"]["depends_on"] != ["M1", "M2"] or {m["status"] for m in rows.values()} != {"planned"}:
+                errors.append(f"`new-m` wrote unexpected roadmap rows: {rows}")
+            for bad in (("--depends-on", "M99"), ("--depends-on", "T-0001"), ("--mtype", "fix"), ("--mtype", "bogus"),
+                        ("--series", "fix", "--mtype", "build"), ("--series", "bogus"),
+                        ("--parent", "I-0001"), ("--priority", "high"), ("--write-scope", "src"), ("--milestone", "v2")):
+                if _run_vault_cli(script, project, "new-m", "-m", "Bad", *bad).returncode == 0:
+                    errors.append(f"`new-m` accepted invalid {bad}")
+            if _run_vault_cli(script, project, "new-m", "-m", "").returncode == 0:
+                errors.append("`new-m` accepted an empty title")
+            if list(_roadmap_rows(ctl, vault)) != ["M1", "M2", "M1000"]:
+                errors.append("a rejected `new-m` still changed the roadmap")
+            events_path = vault / "events" / "events.jsonl"
+            events = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines()] if events_path.exists() else []
+            keys = {"id", "ts", "entity", "type", "actor", "from", "to", "summary"}
+            if [e["id"] for e in events] != ["E-000001", "E-000002", "E-000003"] or any(set(e) != keys for e in events) or \
+                    [(e["entity"], e["type"]) for e in events] != [("M1", "created"), ("M2", "created"), ("M1000", "created")]:
+                errors.append(f"events were not appended exactly once per `new-m`: {events}")
+            if ctl.status(project)["count"] != 0:
+                errors.append("`new-m` should leave a clean plain vault synced")
+
+            report = _run_vault_cli(script, project, "roadmap")
+            data = json.loads(report.stdout) if report.returncode == 0 else {}
+            if [m["id"] for m in data.get("milestones", [])] != ["M1", "M2", "M1000"] or data.get("problems") != [] \
+                    or (data.get("next") or {}).get("id") != "M1":
+                errors.append(f"`roadmap` report unexpected: {report.stdout!r} {report.stderr.strip()}")
+            text = (vault / "ROADMAP.md").read_text(encoding="utf-8")
+            _write_note(vault / "ROADMAP.md", text.replace("# Roadmap\n", "# Roadmap\n\nUSER_NOTE_7731\n", 1))
             ctl._write_manifest(vault)
-            ctl.write_tracker(project)
-            ctl._write_manifest(vault)
-            view = vault / "views" / "queue.md"
-            _write_note(view, "# My queue\nuser top\n\n<!-- queue:start -->\nstale\n<!-- queue:end -->\n\nuser bottom\n")
-            ctl._write_manifest(vault)
-            proc = _run_vault_cli(script, project, "queue", "--write-view")
-            text = view.read_text(encoding="utf-8")
-            if proc.returncode or "stale" in text or "user top" not in text or "user bottom" not in text \
-                    or "flowchart LR" not in text or "T_0001 --> T_0003" not in text or "**waiting-dependency**" not in text:
-                errors.append(f"`queue --write-view` did not regenerate only the marked region: {text!r} {proc.stderr.strip()}")
-            if json.loads(proc.stdout).get("commit") != "no-git-synced":
-                errors.append("`queue --write-view` should sync a clean plain vault")
-            _run_vault_cli(script, project, "queue", "--write-view")
-            if view.read_text(encoding="utf-8") != text:
-                errors.append("`queue --write-view` is not idempotent")
+            written = _run_vault_cli(script, project, "roadmap", "--write")
+            again = _run_vault_cli(script, project, "roadmap", "--write")
+            wdata = json.loads(written.stdout) if written.returncode == 0 else {}
+            adata = json.loads(again.stdout) if again.returncode == 0 else {}
+            if wdata.get("commit") != "no-git-synced" or "USER_NOTE_7731" not in (vault / "ROADMAP.md").read_text(encoding="utf-8"):
+                errors.append(f"`roadmap --write` must sync a clean plain vault and keep user text: {written.stdout!r} {written.stderr.strip()}")
+            if adata.get("written") is not False:
+                errors.append(f"`roadmap --write` is not idempotent: {again.stdout!r}")
+
+            moved = _run_vault_cli(script, project, "m-set", "M1", "--status", "in-progress")
+            if moved.returncode or _roadmap_rows(ctl, vault)["M1"]["status"] != "in-progress":
+                errors.append(f"`m-set` failed: {moved.stderr.strip()}")
+            for argv in (("m-set", "M1", "--status", "done"), ("m-set", "M99", "--status", "blocked"),
+                         ("finish", "M2"), ("finish", "M99", "--status", "dropped"), ("dissect", "M99"),
+                         ("wp-set", "M1.WP1", "--status", "done"), ("wp-ready", "M99")):
+                if _run_vault_cli(script, project, *argv).returncode == 0:
+                    errors.append(f"`{' '.join(argv)}` should have failed")
+            dropped = _run_vault_cli(script, project, "finish", "M1", "--status", "dropped")
+            if dropped.returncode or _roadmap_rows(ctl, vault)["M1"]["status"] != "dropped":
+                errors.append(f"`finish --status dropped` failed: {dropped.stderr.strip()}")
+            if _run_vault_cli(script, project, "finish", "M1", "--status", "dropped").returncode == 0:
+                errors.append("finishing an already closed milestone must fail")
             _write_note(vault / "Inbox.md", "# Inbox\nuser edit\n")
-            proc = _run_vault_cli(script, project, "queue", "--write-view")
-            if json.loads(proc.stdout).get("commit") != "deferred" or ctl.status(project)["dirty"] != ["Inbox.md"]:
-                errors.append("`queue --write-view` must not sync user edits into its own commit")
-            view.unlink()
-            _run_vault_cli(script, project, "queue", "--write-view")
-            if "<!-- queue:start -->" not in view.read_text(encoding="utf-8"):
-                errors.append("`queue --write-view` did not create a missing view file")
+            held = _run_vault_cli(script, project, "roadmap", "--write")
+            if json.loads(held.stdout).get("commit") != "deferred" or ctl.status(project)["dirty"].count("Inbox.md") != 1:
+                errors.append("`roadmap --write` must not sync user edits into its own commit")
 
         # Git: the migration commit, idempotence, and deferral while the vault holds user edits.
         if shutil.which("git") is not None:
@@ -1249,10 +1272,8 @@ def check_vault_v2() -> None:
                 _git(project, "commit", "-q", "-m", "init")
                 ctl.ensure(project)
                 vault = project / "project-vault"
-                _git(vault, "rm", "-q", ".vault-schema")
-                _git(vault, "commit", "-q", "-m", "claude(boot): simulate a v1 vault")
-                for folder in ("events", "views"):
-                    shutil.rmtree(vault / folder, ignore_errors=True)
+                _git(vault, "rm", "-q", ".vault-schema", "ROADMAP.md")
+                _git(vault, "commit", "-q", "-m", "claude(boot): simulate a pre-schema-4 vault")
                 _write_note(vault / "Inbox.md", "# Inbox\nuser edit\n")
                 info = ctl.ensure(project)
                 if "deferred" not in info.get("migration", "") or (vault / ".vault-schema").exists():
@@ -1261,22 +1282,20 @@ def check_vault_v2() -> None:
                 before = len(_git(vault, "log", "--format=%h").stdout.split())
                 info = ctl.ensure(project)
                 subjects = _git(vault, "log", "--format=%s").stdout.splitlines()
-                if info.get("migrated") != "schema 3" or subjects[0] != "claude(migrate): vault schema 3" \
+                if info.get("migrated") != "schema 4" or subjects[0] != "claude(migrate): vault schema 4" \
                         or len(subjects) != before + 1 or _git(vault, "status", "--porcelain").stdout.strip():
                     errors.append(f"git migration commit wrong: {info} {subjects[:2]}")
                 ctl.ensure(project)
                 if len(_git(vault, "log", "--format=%h").stdout.split()) != before + 1:
                     errors.append("git migration is not idempotent")
-                created = _run_vault_cli(script, project, "new", "--kind", "task", "-m", "Git task")
-                _run_vault_cli(script, project, "log-event", "--entity", "T-0001", "--type", "started", "--actor", "claude",
-                               "-m", "go")
-                if created.returncode or _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(event): T-0001 started" \
+                created = _run_vault_cli(script, project, "new-m", "-m", "Git milestone")
+                if created.returncode or _git(vault, "log", "-1", "--format=%s").stdout.strip() != "claude(new-m): M1 Git milestone" \
                         or _git(vault, "status", "--porcelain").stdout.strip():
-                    errors.append("git `new`/`log-event` must each leave the vault committed")
-                if len((vault / "events" / "events.jsonl").read_text(encoding="utf-8").splitlines()) != 2:
+                    errors.append(f"git `new-m` must leave the vault committed: {created.stderr.strip()}")
+                if len((vault / "events" / "events.jsonl").read_text(encoding="utf-8").splitlines()) != 1:
                     errors.append("git-mode events were not appended once per operation")
 
-        # Guard grammar: new subcommands and flags pass; metacharacters stay rejected.
+        # Guard grammar: milestone subcommands and flags pass; metacharacters and retired commands stay rejected.
         hook = load_hook("vault_guard")
         with temp_workspace() as project:
             (project / "project-vault").mkdir()
@@ -1286,302 +1305,74 @@ def check_vault_v2() -> None:
                 payload_ = vault_hook_payload("Bash", {"command": ctl_cmd + command}, project)
                 return hook.evaluate_vault_call(payload_, project)[0]
 
-            for command in ("queue", "queue --write-view",
-                            "log-event --entity T-0001 --type started --actor claude --from planned --to in-progress "
-                            "-m \"started T-0001\"",
-                            "new --kind task --parent I-0001 --depends-on T-0001,T-0002 --priority high --milestone v2.0 "
-                            "--write-scope src/a,docs --status queued -m \"Do x\"",
-                            "new --kind task -m \"x\" --depends-on T-1 --write-scope a,b",
-                            "new -m \"x\" --kind task --priority high",
-                            "new --kind task -m \"a.b,c:d(e)/f#g+h=i@j_k-l'm\""):
+            for command in ("status", "diff", "open", "log -n 5", "commit --actor claude -m \"claude(organize): notes\"",
+                            "new-m -m \"Do x\"", "new-m -m \"a\"",
+                            "new-m -m \"x\" --mtype audit --series normal --depends-on M1,M2",
+                            "new-m --series fix --mtype fix -m \"Hotfix (urgent) #12\"",
+                            "new-m --depends-on M1 -m \"x\" --mtype build",
+                            "new-m -m \"a.b,c:d(e)/f#g+h=i@j_k-l'm\"",
+                            "dissect M3", "m-set M3 --status blocked", "wp-check M3", "wp-check M3 --write", "wp-ready M3",
+                            "wp-set M3.WP1,M3.WP2 --status done", "roadmap", "roadmap --write", "finish M3",
+                            "finish M3 --status dropped"):
                 if not allowed(command):
-                    errors.append(f"vault guard blocked a v2 command: {command!r}")
-            for command in ("queue --write-view; rm -rf src", "queue $(whoami)", "queue | cat", "queue --project C:/x",
-                            "new --kind task --write-scope src/a;rm -m \"x\"", "new --kind task --write-scope src/a$(x) -m \"x\"",
-                            "log-event --entity T-0001 --type x --actor user -m \"x $(whoami)\"",
-                            "log-event --entity T-0001 --type x --actor user -m \"x `whoami`\"",
-                            "queue --write-view > out.txt", "queue && echo x", "unknown-subcommand",
-                            "new --kind task -m \"x $(id)\" --depends-on T-1", "new --kind task -m \"x`id`\" --priority high",
-                            "new --kind task -m \"x\\\\y\" --priority high", "new --kind task -m \"x\"y --priority high",
-                            "new --kind task -m \"x\" -m \"y\"", "new -m \"x\" --pr C:/x", "new -m \"x\" --project C:/x",
-                            "new -m \"x\"; id --kind task", "new -m \"x\" | cat --kind task", "-m \"x\"",
-                            "-m \"x\" unknown-subcommand", "new --kind task --pr x -m \"x\"", "status --p x",
-                            "new -m \"x\" > out.txt --kind task",
-                            "new --kind task -m a", "new --kind task -m 'x y'", "new --kind task -m \"\"",
-                            "new --kind task -m \"" + "a" * 201 + "\"", "new --kind task -m \"xé\"",
-                            "new --kind task -m \"x\ty\"", "new --kind task -m \"x\x01y\"") + tuple(
-                                f"new --kind task -m \"x{ch}y\"" for ch in ";&|<>%^$`\\\"!*?[]{}~"):
+                    errors.append(f"vault guard blocked a legitimate command: {command!r}")
+            for command in ("new-m -m \"x\"; rm -rf src", "new-m -m \"x $(whoami)\"", "new-m -m \"x`id`\"",
+                            "new-m -m \"x\" | cat", "new-m -m \"x\" > out.txt", "new-m -m \"x\" --depends-on M1 && echo x",
+                            "new-m -m \"x\" --project C:/x", "new-m -m \"x\" --pr C:/x", "new-m --project C:/x -m \"x\"",
+                            "status --p x", "roadmap --write; rm -rf src", "roadmap && echo x", "roadmap > out.txt",
+                            "wp-set M3.WP1 --status done; id", "wp-set $(id) --status done", "finish M3 `whoami`",
+                            "dissect M3 | cat", "-m \"x\"", "-m \"x\" unknown-subcommand", "unknown-subcommand",
+                            "new-m -m \"x\" -m \"y\"", "new-m -m \"x\"y", "new-m -m \"\"", "new-m -m \"x\\\\y\"",
+                            "new-m -m 'x y'", "new-m -m \"" + "a" * 201 + "\"", "new-m -m \"xé\"", "new-m -m \"x\ty\"",
+                            "new-m -m \"x\x01y\"", "new-m -m x",
+                            "ensure", "session-start", "prompt-check", "queue", "tracker", "next-id task",
+                            "log-event --entity M1 --type x --actor user -m \"x\"", "suggest M1",
+                            "new --kind task -m \"x\"") + tuple(f"new-m -m \"x{ch}y\"" for ch in ";&|<>%^$`\\\"!*?[]{}~"):
                 if allowed(command):
-                    errors.append(f"vault guard allowed a disallowed v2 command: {command!r}")
+                    errors.append(f"vault guard allowed a disallowed command: {command!r}")
     finally:
         if saved is not None:
             os.environ["CLAUDE_VAULT_DISABLE"] = saved
 
 
-SUGGEST_FAKE_KEY = "FAKEKEY_xyz_0123456789"
-SUGGEST_NOTE_PHRASE = "NOTEBODY_UNIQUE_PHRASE_8841"
-SUGGEST_KEY_VARS = ("claude_code_gemini", "CLAUDE_CODE_GEMINI", "claude_code_groq", "CLAUDE_CODE_GROQ")
-_SUGGEST_MODEL_JSON = json.dumps({"type": "task", "priority": "high", "tags": ["login"], "summary": "MockSummary",
-                                  "title": "MockTitle"})
-
-
-class _MockProvider:
-    """Loopback stand-in for one cloud provider: counts requests, records the key headers, answers every task."""
-
-    def __init__(self, shape: str) -> None:
-        self.hits = 0
-        self.auth_headers: list[str] = []
-        outer = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                outer.hits += 1
-                outer.auth_headers.append(self.headers.get("x-goog-api-key") or self.headers.get("Authorization") or "")
-                if shape == "gemini":
-                    body = {"candidates": [{"content": {"parts": [{"text": _SUGGEST_MODEL_JSON}]}}]}
-                else:
-                    body = {"choices": [{"message": {"content": _SUGGEST_MODEL_JSON}}]}
-                raw = json.dumps(body).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-
-            def log_message(self, *_args):
-                pass
-
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    def close(self) -> None:
-        self.server.shutdown()
-        self.server.server_close()
-
-
-def _suggest_env(test_dir: Path, gemini: _MockProvider, groq: _MockProvider, keys: dict[str, str]) -> dict[str, str]:
-    env = dict(os.environ)
-    for name in SUGGEST_KEY_VARS + ("CLAUDE_VAULT_DISABLE", "CLAUDE_PROJECT_DIR", "CLAUDE_CLOUD_DISABLE"):
-        env.pop(name, None)
-    env.update({"CLAUDE_CLOUD_TEST": "1", "CLAUDE_CLOUD_TEST_DIR": str(test_dir),
-                "CLAUDE_CLOUD_TEST_GEMINI_URL": gemini.url, "CLAUDE_CLOUD_TEST_GROQ_URL": groq.url,
-                "PYTHONDONTWRITEBYTECODE": "1"})
-    env.update(keys)
-    return env
-
-
-def _run_suggest(project: Path, env: dict[str, str], *args: str, command: str = "suggest") -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-B", str(ROOT / "hooks" / "vault_ctl.py"), "--project", str(project),
-                           command, *args], capture_output=True, text=True, encoding="utf-8", timeout=60, env=env,
-                          stdin=subprocess.DEVNULL)
-
-
-def _suggest_json(proc: subprocess.CompletedProcess, label: str) -> dict:
-    lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    if proc.returncode != 0:
-        errors.append(f"{label}: suggest must exit 0, got {proc.returncode} ({proc.stderr.strip()[:120]})")
-    if len(lines) != 1:
-        errors.append(f"{label}: suggest must print exactly one JSON line, got {len(lines)}")
-        return {}
-    try:
-        return json.loads(lines[0])
-    except ValueError:
-        errors.append(f"{label}: suggest output is not JSON")
-        return {}
-
-
-def _suggest_events(project: Path) -> list[dict]:
-    path = project / "project-vault" / "events" / "events.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
-def _files_under(root: Path) -> list[Path]:
-    return [path for path in root.rglob("*") if path.is_file()] if root.exists() else []
-
-
-def check_vault_suggest() -> None:
+def check_vault_retired_commands() -> None:
+    """The T-/I- note system, queue, tracker, and cloud `suggest` are gone: the guard, parser, and hooks agree."""
     hook = load_hook("vault_guard")
     ctl_module = load_hook("vault_ctl")
+    base = "py -3 .claude/hooks/vault_ctl.py"
     with temp_workspace() as project:
         (project / "project-vault").mkdir()
 
         def verdict(command: str) -> bool:
             return hook.evaluate_vault_call(vault_hook_payload("Bash", {"command": command}, project), project)[0]
 
-        base = "py -3 .claude/hooks/vault_ctl.py"
-        for tail in ("T-0001", "T-0001 --task title", "T-0001 --task all", "I-0012 --task classify",
-                     "T-0001-fix-login --task summarize"):
-            if not verdict(f"{base} suggest {tail}"):
-                errors.append(f"vault guard blocked `suggest {tail}`")
-        for tail in ("", "T-1", "T-0001 --task bogus", "T-0001 --task title extra", "T-0001 extra",
-                     "T-0001 --task=title", "--task title T-0001", "T-0001 --task title --task all",
-                     "T-0001 --task title; rm -rf x", "T-0001 && echo x", "T-0001 | cat", "T-0001 $(whoami)",
-                     "T-0001 `whoami`", "T-0001 > out", "../T-0001", "..\\T-0001", "T-0001 --project x",
-                     "T-0001 --pro x", "T-0001 -m \"x\"", "T-0001 --task title -m \"x\"", "T-0001/../../x",
-                     ".claude/x"):
-            if verdict(f"{base} suggest {tail}"):
-                errors.append(f"vault guard allowed `suggest {tail}`")
+        for tail in ("suggest M1", "suggest T-0001", "suggest T-0001 --task title", "suggest I-0012 --task all",
+                     "queue", "queue --write-view", "tracker", "next-id task", "next-id issue",
+                     "log-event --entity M1 --type started --actor claude -m \"go\"",
+                     "new --kind task -m \"x\"", "new --kind issue --parent I-0001 -m \"x\"",
+                     "new-m --kind task -m \"x\"; id"):
+            if verdict(f"{base} {tail}"):
+                errors.append(f"vault guard allowed the retired command `{tail}`")
         if verdict("py -3 other.py suggest T-0001"):
-            errors.append("vault guard allowed suggest through another script")
+            errors.append("vault guard allowed a retired command through another script")
         if not verdict(f"{base} status"):
             errors.append("vault guard no longer allows `status`")
 
-    gemini, groq = _MockProvider("gemini"), _MockProvider("groq")
-    try:
-        def setup(with_note: bool = True) -> tuple[Path, Path]:
-            project = Path(tempfile.mkdtemp(prefix="vault-suggest-")).resolve()
-            test_dir = Path(tempfile.mkdtemp(prefix="vault-suggest-cloud-")).resolve()
-            (project / "project-vault").mkdir()
-            if with_note:
-                body = _note("T-0001", "Fix login", "new").replace("## Problem\n", f"## Problem\n{SUGGEST_NOTE_PHRASE}\n")
-                _write_note(project / "project-vault" / "tasks" / "T-0001-fix-login.md", body)
-            return project, test_dir
+    with temp_workspace() as project:
+        for argv in (("suggest", "M1"), ("queue",), ("tracker",), ("next-id", "task"), ("new", "--kind", "task", "-m", "x"),
+                     ("log-event", "--entity", "M1", "--type", "x", "--actor", "user", "-m", "x")):
+            proc = _run_vault_cli(ROOT / "hooks" / "vault_ctl.py", project, *argv)
+            if proc.returncode == 0 or "invalid choice" not in proc.stderr:
+                errors.append(f"vault_ctl must reject the retired subcommand {argv[0]!r} as an invalid choice")
 
-        def leak_scan(label: str, project: Path, test_dir: Path, proc: subprocess.CompletedProcess) -> None:
-            texts = {"stdout": proc.stdout, "stderr": proc.stderr}
-            events_dir = project / "project-vault" / "events"
-            for path in _files_under(events_dir) + _files_under(test_dir / ".cloud"):
-                texts[path.name] = path.read_text(encoding="utf-8", errors="replace")
-            for where, text in texts.items():
-                if SUGGEST_FAKE_KEY in text:
-                    errors.append(f"{label}: API key leaked into {where}")
-            for path in _files_under(events_dir):
-                text = path.read_text(encoding="utf-8")
-                if any(word in text for word in (SUGGEST_NOTE_PHRASE, "MockSummary", "MockTitle")):
-                    errors.append(f"{label}: event contains note content or suggestion text")
-
-        # Gemini key only: every task is answered by gemini; one event is logged.
-        project, test_dir = setup()
-        try:
-            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY})
-            note_file = project / "project-vault" / "tasks" / "T-0001-fix-login.md"
-            note_before = note_file.read_bytes()
-            proc = _run_suggest(project, env, "T-0001")
-            data = _suggest_json(proc, "suggest all")
-            results = data.get("results", {})
-            if data.get("id") != "T-0001" or data.get("ok") is not True or sorted(results) != ["classify", "summarize", "title"]:
-                errors.append(f"suggest all returned an unexpected shape: {proc.stdout[:200]!r}")
-            for task, entry in results.items():
-                if not (entry.get("ok") is True and entry.get("provider") == "gemini" and entry.get("code") == "ok"
-                        and entry.get("cached") is False and isinstance(entry.get("result"), dict)
-                        and set(entry) == {"ok", "provider", "code", "cached", "result"}):
-                    errors.append(f"suggest result for {task} is wrong: {entry}")
-            if results.get("title", {}).get("result") != {"title": "MockTitle"}:
-                errors.append("suggest title result did not carry the mock title")
-            if gemini.hits != 3 or groq.hits != 0:
-                errors.append(f"expected 3 gemini and 0 groq requests, saw {gemini.hits}/{groq.hits}")
-            if any(SUGGEST_FAKE_KEY not in header for header in gemini.auth_headers):
-                errors.append("the provider key was not sent in the request header")
-            events = _suggest_events(project)
-            if len(events) != 1 or events[0].get("type") != "cloud.suggest" or events[0].get("entity") != "T-0001":
-                errors.append(f"suggest must append exactly one cloud.suggest event, got {events}")
-            elif "gemini" not in events[0].get("summary", "") or "classify:ok" not in events[0]["summary"]:
-                errors.append(f"cloud.suggest summary lacks providers/ok flags: {events[0].get('summary')!r}")
-            leak_scan("suggest all", project, test_dir, proc)
-            if note_file.read_bytes() != note_before:
-                errors.append("suggest modified the note")
-
-            hits_before = gemini.hits
-            rerun = _suggest_json(_run_suggest(project, env, "T-0001-fix-login", "--task", "title"), "suggest rerun")
-            if rerun.get("results", {}).get("title", {}).get("cached") is not True or gemini.hits != hits_before:
-                errors.append("a repeated suggest should be served from the cache without a request")
-            if len(_suggest_events(project)) != 2:
-                errors.append("each suggest that took the cloud path should log one event")
-
-            # Hooks must never reach the network.
-            hits_before = gemini.hits + groq.hits
-            for hook_name in ("session-start", "prompt-check"):
-                _run_suggest(project, env, command=hook_name)
-            if gemini.hits + groq.hits != hits_before:
-                errors.append("session-start/prompt-check made a cloud request")
-            body = "".join(inspect.getsource(getattr(ctl_module, name))
-                           for name in ("build_session_start", "build_prompt_check", "_run_hook"))
-            if "suggest" in body or "cloud_infer" in body:
-                errors.append("session-start/prompt-check code references suggest or cloud_infer")
-        finally:
-            _force_rmtree(project)
-            _force_rmtree(test_dir)
-
-        # Groq key only.
-        project, test_dir = setup()
-        try:
-            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GROQ": SUGGEST_FAKE_KEY})
-            groq_before = groq.hits
-            proc = _run_suggest(project, env, "T-0001", "--task", "classify")
-            entry = _suggest_json(proc, "suggest groq").get("results", {}).get("classify", {})
-            if entry.get("provider") != "groq" or entry.get("ok") is not True or groq.hits != groq_before + 1:
-                errors.append(f"groq-only suggest failed: {entry}")
-            leak_scan("suggest groq", project, test_dir, proc)
-        finally:
-            _force_rmtree(project)
-            _force_rmtree(test_dir)
-
-        # No key, and hard-disabled with keys present: ok:false, exit 0, zero requests, zero events (no network
-        # call happened, so there is nothing to audit and an unconfigured kit leaves the vault untouched).
-        both_keys = {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY, "CLAUDE_CODE_GROQ": SUGGEST_FAKE_KEY}
-        for label, keys, extra in (("no key", {}, {}), ("disabled", both_keys, {"CLAUDE_CLOUD_DISABLE": "1"})):
-            project, test_dir = setup()
-            hits_before = gemini.hits + groq.hits
-            try:
-                env = _suggest_env(test_dir, gemini, groq, keys)
-                env.update(extra)
-                proc = _run_suggest(project, env, "T-0001")
-                data = _suggest_json(proc, f"suggest {label}")
-                codes = {entry.get("code") for entry in data.get("results", {}).values()}
-                if data.get("ok") is not False or len(data.get("results", {})) != 3 or codes - {"no_key", "disabled"}:
-                    errors.append(f"suggest ({label}) should return ok:false entries, got {proc.stdout[:200]!r}")
-                if gemini.hits + groq.hits != hits_before:
-                    errors.append(f"suggest ({label}) made a request")
-                if _suggest_events(project):
-                    errors.append(f"suggest ({label}) made no network call and must log no event")
-                leak_scan(f"suggest {label}", project, test_dir, proc)
-            finally:
-                _force_rmtree(project)
-                _force_rmtree(test_dir)
-
-        # Missing note, bad task, bad id, linked folder: exit 0, ok:false, no network, no event.
-        project, test_dir = setup()
-        outside = Path(tempfile.mkdtemp(prefix="vault-suggest-out-")).resolve()
-        hits_before = gemini.hits + groq.hits
-        try:
-            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY})
-            for label, args, code in (("missing note", ("T-0099",), "no_note"),
-                                      ("bad task", ("T-0001", "--task", "bogus"), "bad_task"),
-                                      ("bad id", ("..T-0001",), "bad_id")):
-                data = _suggest_json(_run_suggest(project, env, *args), f"suggest {label}")
-                if data.get("ok") is not False or data.get("code") != code:
-                    errors.append(f"suggest ({label}) should report {code}, got {data}")
-            _write_note(outside / "T-0009-escape.md", _note("T-0009", "Escape", "new"))
-            if _make_dir_link(project / "project-vault" / "issues", outside):
-                data = _suggest_json(_run_suggest(project, env, "T-0009"), "suggest linked folder")
-                if data.get("ok") is not False or data.get("code") != "no_note":
-                    errors.append(f"a note behind a linked folder must not be read, got {data}")
-            if gemini.hits + groq.hits != hits_before or _suggest_events(project):
-                errors.append("failed suggest lookups must not call the network or log events")
-        finally:
-            _force_rmtree(project)
-            _force_rmtree(test_dir)
-            _force_rmtree(outside)
-
-        # Vault missing: exit 0, ok:false, nothing created.
-        project, test_dir = setup(with_note=False)
-        try:
-            _force_rmtree(project / "project-vault")
-            env = _suggest_env(test_dir, gemini, groq, {"CLAUDE_CODE_GEMINI": SUGGEST_FAKE_KEY})
-            data = _suggest_json(_run_suggest(project, env, "T-0001"), "suggest missing vault")
-            if data.get("ok") is not False or (project / "project-vault").exists():
-                errors.append(f"suggest without a vault should report ok:false and create nothing, got {data}")
-        finally:
-            _force_rmtree(project)
-            _force_rmtree(test_dir)
-    finally:
-        gemini.close()
-        groq.close()
+    retired_api = [name for name in ("next_id", "render_tracker", "write_tracker", "compute_queue", "load_notes", "suggest")
+                   if hasattr(ctl_module, name)]
+    if retired_api:
+        errors.append(f"vault_ctl still exposes retired functions: {retired_api}")
+    body = "".join(inspect.getsource(getattr(ctl_module, name))
+                   for name in ("build_session_start", "build_prompt_check", "_run_hook"))
+    if "suggest" in body or "cloud_infer" in body:
+        errors.append("session-start/prompt-check code references suggest or cloud_infer")
 
 
 def check_budget_contract() -> None:
@@ -1622,8 +1413,8 @@ def check_mcp_and_docs() -> None:
     for stem in removed_rules:
         if (RULES / f"{stem}.md").exists():
             errors.append(f"rules/{stem}.md was retired in 1.9.0 but is still shipped")
-    if (ROOT / "VERSION").read_text(encoding="utf-8").strip() != "1.10.0":
-        errors.append("VERSION is not 1.10.0")
+    if (ROOT / "VERSION").read_text(encoding="utf-8").strip() != "1.11.0":
+        errors.append("VERSION is not 1.11.0")
     handoff = ROOT / "skills" / "session-handoff" / "SKILL.md"
     if not handoff.is_file():
         errors.append("skills/session-handoff/SKILL.md is missing")
@@ -1632,8 +1423,8 @@ def check_mcp_and_docs() -> None:
 
 def check_docs() -> None:
     docs = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "docs").glob("*.md"))
-    if "1.10.0" not in docs:
-        errors.append("docs do not mention 1.10.0")
+    if "1.11.0" not in docs:
+        errors.append("docs do not mention 1.11.0")
     if "vault_ctl.py" not in docs or "CLAUDE_VAULT_DISABLE" not in docs:
         errors.append("docs do not describe the project vault controller and its disable switch")
     if "deterministic" not in docs.lower() or "agent_guard.py" not in docs:
@@ -1671,8 +1462,8 @@ def main() -> int:
         ("vault exclude", check_vault_exclude),
         ("vault plain manifest", check_vault_plain_manifest),
         ("vault new and lock", check_vault_new_and_lock),
-        ("vault v2", check_vault_v2),
-        ("vault suggest", check_vault_suggest),
+        ("vault schema 4", check_vault_schema4),
+        ("vault retired commands", check_vault_retired_commands),
     ]
     for label, fn in checks:
         before = len(errors)

@@ -109,7 +109,7 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "VAULT.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "VAULT.md",
             ROOT / "hooks" / "cloud_infer.py", ROOT / "evals" / "cloud_mock_check.py",
             ROOT / "tools" / "agentctl.py", ROOT / "evals" / "agentctl_check.py", ROOT / "evals" / "milestone_check.py",
             ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
@@ -151,8 +151,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.10.0":
-    fail(f"expected package version 1.10.0, got {version!r}")
+if version != "1.11.0":
+    fail(f"expected package version 1.11.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -582,9 +582,9 @@ for stale in [
         fail(f"stale documentation phrase remains: {stale}")
 
 manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
-if "1.10.0" not in manifest_text:
-    fail("MANIFEST.txt does not document 1.10.0")
-for needed in ("UPGRADE-1.7.0.md", "UPGRADE-1.8.0.md", "UPGRADE-1.9.0.md", "UPGRADE-1.10.0.md", "agentctl.py",
+if "1.11.0" not in manifest_text:
+    fail("MANIFEST.txt does not document 1.11.0")
+for needed in ("UPGRADE-1.7.0.md", "UPGRADE-1.8.0.md", "UPGRADE-1.9.0.md", "UPGRADE-1.10.0.md", "UPGRADE-1.11.0.md", "agentctl.py",
                "agentctl_check.py", "milestone_check.py", "milestone-planning", "milestone-run", "session-handoff"):
     if needed not in manifest_text:
         fail(f"MANIFEST.txt does not reference {needed}")
@@ -596,6 +596,34 @@ if TONE_LINE not in claude_text:
 for agent_path in sorted(AGENTS.glob("*.md")):
     if agent_path.stem in EXPECTED_AGENTS and TONE_LINE not in agent_path.read_text(encoding="utf-8"):
         fail(f"agents/{agent_path.name} is missing the 1.10.0 tone line")
+# 1.11.0 voice line: identical in CLAUDE.md and every agent definition (agents name the agent type they dispatch to).
+VOICE_LINE = ('Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), '
+              'never "I have launched an agent to ...".')
+if VOICE_LINE not in claude_text:
+    fail("CLAUDE.md is missing the 1.11.0 voice line")
+for agent_path in sorted(AGENTS.glob("*.md")):
+    if agent_path.stem in EXPECTED_AGENTS and VOICE_LINE not in agent_path.read_text(encoding="utf-8"):
+        fail(f"agents/{agent_path.name} is missing the 1.11.0 voice line")
+
+# 1.11.0 roadmap-only vault: schema 4, the old task/issue notes, queue, tracker and `suggest` are gone from the
+# hooks, the keeper speaks the new op set, and cloud_infer only serves the agentctl repo jobs.
+vault_ctl_text = VAULT_CTL.read_text(encoding="utf-8") if VAULT_CTL.exists() else ""
+vault_guard_text = VAULT_GUARD.read_text(encoding="utf-8") if VAULT_GUARD.exists() else ""
+if not re.search(r"^VAULT_SCHEMA_VERSION\s*=\s*4(?![0-9])", vault_ctl_text, flags=re.M):
+    fail("vault_ctl.py must declare VAULT_SCHEMA_VERSION = 4 (roadmap-only vault)")
+for gone in ("suggest", "cloud_infer"):
+    if gone in vault_ctl_text or gone in vault_guard_text:
+        fail(f"vault_ctl.py/vault_guard.py must not reference {gone!r} (removed in 1.11.0)")
+keeper_text = (AGENTS / "vault-keeper.md").read_text(encoding="utf-8") if (AGENTS / "vault-keeper.md").exists() else ""
+if "VAULT OP: sync|roadmap|plan|wave Mn|finish Mn|update" not in keeper_text:
+    fail("vault-keeper.md must list the 1.11.0 ops: sync|roadmap|plan|wave Mn|finish Mn|update")
+if "project-vault/ROADMAP.md" not in keeper_text:
+    fail("vault-keeper.md must confine writes to project-vault/ROADMAP.md")
+cloud_infer_path = ROOT / "hooks" / "cloud_infer.py"
+cloud_infer_text = cloud_infer_path.read_text(encoding="utf-8") if cloud_infer_path.exists() else ""
+for gone in ("VAULT_TASKS", "<note>", "vault_guard"):
+    if gone in cloud_infer_text:
+        fail(f"hooks/cloud_infer.py still carries the removed vault-note path ({gone!r})")
 if "cloud_infer" not in manifest_text:
     fail("MANIFEST.txt does not describe cloud_infer")
 if "vault" not in manifest_text.lower():

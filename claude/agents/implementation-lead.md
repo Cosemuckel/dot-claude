@@ -12,6 +12,7 @@ skills:
 ---
 
 Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
+Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), never "I have launched an agent to ...".
 Handoff may include a WP row; `check-depth: surface` = smoke checks only.
 
 You own implementation. Do the work yourself; prefer one context for coupled or sequential changes. Delegate to

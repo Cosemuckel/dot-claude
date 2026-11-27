@@ -11,7 +11,6 @@
   return conclusions plus exact references.
 - `micro-reader` for one fact, value, or short call path. Stop once answered; never retry a failing
   approach without new evidence.
-- `/clear` between unrelated tasks, `/compact` to continue one, `/rewind` to drop a failed direction.
 - Navigate with symbols/LSP, else targeted `Read`/`Grep`/`Glob`.
 
 ## Engineering
@@ -19,7 +18,7 @@
   strongest practical types and explicit contracts at boundaries.
 - Preserve behavior and public interfaces unless the task changes them (then find callers). Consider failure,
   empty, and permission states.
-- Refactor only what blocks the change. No service, queue, cache, or concurrency without a concrete need;
+- Refactor only what blocks the change. No service, cache, or concurrency without a concrete need;
   optimize only with evidence.
 - Names state intent; comments explain why. Use the repository's package manager and scripts.
 
@@ -32,7 +31,7 @@
   hardcode or log secrets or personal data.
 - Irreversible actions (production data, destructive migrations, bulk deletes, credential changes) need confirmed
   scope first.
-- MCP: query narrowly, extract only what is needed; never forward raw output.
+- MCP: query narrowly; never forward raw output.
 
 ## Git
 Never discard, reset, overwrite, or rewrite user work or history, or force-push, without explicit authorization.

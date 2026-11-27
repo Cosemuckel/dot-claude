@@ -124,6 +124,10 @@ def assert_custom_preserved(project, label):
     check(f"{label}: kit file replaced", (claude / "CLAUDE.md").read_bytes() == (SRC / "CLAUDE.md").read_bytes())
     check(f"{label}: ledger version",
           json.loads((claude / ".kit-state.json").read_text())["kit_version"] == (SRC / "VERSION").read_text().strip())
+    ledger = json.loads((claude / ".kit-state.json").read_text())
+    check(f"{label}: ledger records kit 1.11.0 and vault schema 4 (roadmap-only vault)",
+          ledger["kit_version"] == "1.11.0" and ledger.get("vault_schema_version") == 4
+          and "docs/UPGRADE-1.11.0.md" in ledger["files"], {k: ledger.get(k) for k in ("kit_version", "vault_schema_version")})
 
 
 def upgrade_fixture(label, project):

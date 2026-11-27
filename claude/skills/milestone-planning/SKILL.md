@@ -1,20 +1,20 @@
 ---
 name: milestone-planning
 description: >-
-  Rules for formulating Milestones from tasks/issues and dissecting a Milestone into a work-package (WP) table.
+  Rules for formulating Milestones from a user request or findings and dissecting a Milestone into a work-package (WP) table.
   Preloaded by planning-lead; not for direct use.
 user-invocable: false
 ---
 
 # Milestone planning
 
-Tasks (`T-xxxx`) and issues (`I-xxxx`) are the human-facing requests and found problems. MODERATE/COMPLEX ones, and
-report-only work that spawns remediation, become Milestones (`M1`, `M2`...; perf/bug-fix passes `M1000+`). TRIVIAL/SMALL
-CHANGE requests stay a bare T/I (no M/WP). You write no files; the orchestrator's `vault-keeper` records your output.
+A Milestone (`M1`, `M2`...; perf/bug-fix passes `M1000+`) is the unit of big work. A big user request becomes one or
+more new Milestones; tester or audit findings too large to fix inline also become new Milestones. TRIVIAL/SMALL requests
+skip this flow. You write no files; the orchestrator's `vault-keeper` records your output in `ROADMAP.md`.
 
-## FORMULATE (input: T/I plus ROADMAP summary)
+## FORMULATE (input: the request or findings plus a ROADMAP summary)
 Return 1..n Milestones, more than one only for significant change. Per M: `title`, `mtype` (`build|audit|perf|fix`),
-3-line scope, `depends_on` (M ids, only real prerequisites), `parent` (T/I ids). Do not restate the ROADMAP.
+3-line scope, `depends_on` (M ids, only real prerequisites). No `parent` or `source` field. Do not restate the ROADMAP.
 
 ## DISSECT (input: one M whose deps are done)
 Return only the WP table, one row per line, exactly:
@@ -33,5 +33,5 @@ Return only the WP table, one row per line, exactly:
   (depends on every build WP). Audit Ms have at least one `review/full`.
 - Sizing: typical build `calls` 3, review/full 2-4; `micro-reader`/`read` 1. Sum the table against the prompt class
   (COMPLEX 24 per prompt); the orchestrator starts a WP only if remaining budget >= its `calls`.
-- Findings too large to fix inline are new issues, never extra WPs mid-run. The dissection stays in the M note
-  (`## WPs`); if `wp-check` errors come back, fix exactly those rows once.
+- Findings too large to fix inline become new Milestones (formulated separately), never extra WPs mid-run. The WP table
+  lives in the M's block in `ROADMAP.md` (`### WPs`); if `wp-check` errors come back, fix exactly those rows once.

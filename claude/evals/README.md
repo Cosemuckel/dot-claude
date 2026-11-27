@@ -137,11 +137,12 @@ hygiene. Live Claude Code trace testing remains environment-dependent.
 
 ## 1.10.0 milestones
 
-`milestone_check.py` exercises the milestone/work-package layer offline in temp projects: schema 3 seed and migration,
-`new --kind milestone` flags, `wp-check`, `wp-ready`, `wp-set`, `roadmap`, `finish Mn`, the `vault_guard.py` path and
-subcommand allowance, and the `agent_guard.py` vault-keeper cap (16) and ops (`roadmap|plan|wave`). Run with
-`py -3 -B evals/milestone_check.py`. `runtime_contracts.py` and `structural_check.py` also pin VERSION 1.10.0, the
-schema 3 seed set (adds `ROADMAP.md`), and the shared tone line in `CLAUDE.md` and every agent.
+`milestone_check.py` exercises the milestone/work-package layer offline in temp projects: seeding and migration,
+milestone creation flags, `wp-check`, `wp-ready`, `wp-set`, `roadmap`, `finish Mn`, the `vault_guard.py` path and
+subcommand allowance, and the `agent_guard.py` vault-keeper cap (16) and ops. Run with
+`py -3 -B evals/milestone_check.py`. Since 1.11.0 the same suites cover the ROADMAP-only schema 4 vault (`new-m`,
+`dissect`, `m-set`, lazy schema 3 -> 4 migration, keeper ops `sync|roadmap|plan|wave|finish`), and
+`runtime_contracts.py` and `structural_check.py` pin the current VERSION and the shared voice line in `CLAUDE.md` and every agent.
 
 ## 1.6.0 upgrader and context size
 
@@ -158,13 +159,13 @@ cap, and the `vault_guard.py` write/Bash confinement. Without git the controller
 Behaviours that cannot be tested offline and need a live Claude Code session:
 1. First session in a git project creates `project-vault/`, the `obsidian` branch, and an exclude entry, and the user's
    `git status` stays clean.
-2. A QUESTION prompt records nothing in the vault; a CHANGE/DIAGNOSE/AUDIT prompt runs `begin`, the task, then `finish`.
-3. Editing a note or adding an Inbox bullet in Obsidian triggers `Vault changes found; launching vault-keeper to organize.`
-   on the next prompt, files the bullet, and commits `user: edits in ...` before the Claude organize commit.
-4. Editing an existing note's Plan yields `PLAN-CHANGED`, status `planned`, and the new plan is used before work starts.
-5. A new prompt that interrupts unfinished work leaves the old item as is (nothing is paused automatically); a `paused` item is resumed by naming its ID.
-6. A task fixing two issues appears under both parents in the Overview tracker.
-7. `done` only appears after a testing PASS; FAIL/INCONCLUSIVE leaves `blocked` or `in-progress` with a Log line.
+2. A QUESTION prompt records nothing in the vault; a TRIVIAL/SMALL request skips the vault flow; a big request becomes a planned Milestone in `ROADMAP.md` (`roadmap` op), is dissected (`plan`), run in waves, then closed with `finish Mn`.
+3. Editing `ROADMAP.md` or adding an Inbox bullet in Obsidian triggers a `vault-keeper` `sync` on the next prompt, which files
+   the bullet as a planned Milestone (`- -> M7`) and commits `user: edits in ...` before the Claude sync commit.
+4. Editing a dissected Milestone's WP rows yields `PLAN-CHANGED` after `wp-check`, and the new rows are used before work starts.
+5. A new prompt that interrupts unfinished work leaves the active Milestone as is (nothing is paused automatically); "continue" resumes it from the vault.
+6. A tester finding too big for an inline fix becomes a new fix-series Milestone (`M1000+`) in `ROADMAP.md`.
+7. `done` only appears after a testing PASS; FAIL/INCONCLUSIVE leaves the Milestone `blocked` or `in-progress` with a Log line.
 8. A real `vault-keeper` Write outside `project-vault/` or a Bash command other than `vault_ctl.py` is blocked.
 9. `CLAUDE_VAULT_DISABLE=1`, a missing git, and a corrupted vault each produce one user-visible line and no vault calls.
 10. The vault-keeper status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).

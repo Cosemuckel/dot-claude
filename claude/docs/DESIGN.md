@@ -99,12 +99,13 @@ budget and no orchestrator tools. The orchestrator keeps the single `Agent` tool
 with their own per-prompt cap of 16 and a `VAULT OP:` header. The trade-off is one extra hook process per prompt in
 exchange for reliable detection of user edits. See `VAULT.md` and the orchestrator and `vault-protocol` skill.
 
-Milestones (1.10.0) keep T/I notes as the human-facing records and add a plan layer above execution: a MODERATE/COMPLEX
-request is formulated into Milestones, each dissected into a WP table with dependencies, write scopes, and a call
-estimate. The orchestrator runs ready WPs in parallel waves, one lead per WP, starting a WP only if its `calls` fit the
-remaining budget; status and wave state live in the vault (changed only by `vault_ctl`), so a fresh prompt resumes.
-Testers beside builders do surface checks; deep checks are a separate final `review/full` WP. Trade-off: extra planner
-and keeper calls (keeper cap 16) for resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it.
+Milestones (1.10.0; sole vault record since 1.11.0) are the plan layer above execution: a big request, or a finding too
+big for an inline fix, becomes one or more Milestones in `ROADMAP.md` (the only vault source; no per-request notes), each dissected into a WP table with dependencies, write scopes, and a call estimate. The orchestrator runs
+ready WPs in parallel waves, one lead per WP, starting a WP only if its `calls` fit the remaining budget; status and wave
+state live in the vault (changed only by `vault_ctl`), so a fresh prompt resumes. Testers beside builders do surface
+checks; deep checks are a separate final `review/full` WP. Trade-off: extra planner and keeper calls (keeper cap 16) for
+resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it. Dropping per-request notes trades per-request history for one
+reviewable file; schema 3 history stays read-only in place.
 
 ## 10. Cost and context control
 

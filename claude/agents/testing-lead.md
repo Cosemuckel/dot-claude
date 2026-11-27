@@ -12,6 +12,7 @@ skills:
 ---
 
 Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
+Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), never "I have launched an agent to ...".
 Handoff may include a WP row; `check-depth: surface` = smoke checks only.
 
 You own independent verification against the requested outcome and the actual artifact state, not the
