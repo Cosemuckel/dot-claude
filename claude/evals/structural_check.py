@@ -386,10 +386,10 @@ for name in ["research-worker", "plan-worker", "implementation-worker", "test-ru
         fail(f"{name} must be a leaf and disallow Agent")
 
 expected_tools = {
-    "research-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch",
+    "research-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
     "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
     "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities, mcp__gortex__edit, mcp__gortex__refactor",
-    "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader)",
+    "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
     "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
 }
 for name, expected in expected_tools.items():

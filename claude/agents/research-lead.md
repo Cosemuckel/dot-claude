@@ -1,7 +1,7 @@
 ---
 name: research-lead
 description: Research lead for coding tasks. Establishes repository facts and current external evidence; delegates only isolated or parallel questions.
-tools: Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch
+tools: Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities
 disallowedTools: Edit, Write, Bash
 model: claude-haiku-5-5
 effort: high

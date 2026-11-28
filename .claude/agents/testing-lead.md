@@ -1,7 +1,7 @@
 ---
 name: testing-lead
 description: Independent testing lead. Verifies implemented work with focused checks; never edits implementation source or tests.
-tools: Read, Grep, Glob, Bash, Agent(test-runner, micro-reader)
+tools: Read, Grep, Glob, Bash, Agent(test-runner, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities
 disallowedTools: Edit, Write
 model: claude-haiku-5-5
 effort: high
