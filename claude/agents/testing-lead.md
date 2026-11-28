@@ -6,6 +6,11 @@ disallowedTools: Edit, Write
 model: claude-haiku-5-5
 effort: high
 maxTurns: 28
+mcpServers:
+  - playwright:
+      type: stdio
+      command: npx
+      args: ["-y", "@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000"]
 skills:
   - verification-protocol
   - handoff-protocol

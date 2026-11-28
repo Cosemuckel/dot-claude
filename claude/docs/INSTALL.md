@@ -46,7 +46,7 @@ Check configuration with separate commands:
 `/agents` should show the project agents. `/mcp` should show the MCP connections when their owning agents are
 active/connected.
 
-Playwright MCP is off by default (1.9.0); see `MCP.md` to enable it for UI tasks (Node.js 20+, `@playwright/mcp@1`).
+Playwright MCP is declared inline in `testing-lead` and `test-runner` only; it needs Node.js 20+ and `@playwright/mcp@1`. See `MCP.md`.
 
 ## Model allocation
 

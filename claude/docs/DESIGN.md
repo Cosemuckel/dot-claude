@@ -61,7 +61,7 @@ Prefer one authoritative instruction over duplicated guidance across CLAUDE.md, 
 
 ## 6. MCP isolation
 
-Context7 is inline-scoped to `research-lead`; Playwright is off by default and enabled per project (`MCP.md`). The orchestrator has no MCP access.
+Context7 is inline-scoped to `research-lead`; Playwright is inline-scoped to `testing-lead` and `test-runner` (`MCP.md`). The orchestrator has no MCP access.
 
 Serena is optional and documented only.
 

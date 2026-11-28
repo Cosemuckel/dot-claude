@@ -484,8 +484,9 @@ for phrase in ["false-positive", "candidate"]:
     if phrase not in audit_worker_text:
         fail(f"audit-worker: inline audit contract missing {phrase!r}")
 
-# MCP routing (1.9.0): Context7 is inline only in research-lead; no other kit agent preloads an MCP server, and
-# Playwright is opt-in via docs/MCP.md rather than inline in the testing agents. Host extras are not checked.
+# MCP routing: Context7 is inline only in research-lead; Playwright is inline only in the testing agents (pinned,
+# documented as enabled for those two in docs/MCP.md); no other kit agent inlines an MCP server. Host extras are not checked.
+PLAYWRIGHT_AGENTS = {"testing-lead", "test-runner"}
 for name in EXPECTED_AGENTS:
     data = agent_defs.get(name, {})
     servers = data.get("mcpServers", []) or []
@@ -498,15 +499,18 @@ for name in EXPECTED_AGENTS:
         if "latest" in json.dumps(servers).lower():
             fail("research-lead: MCP dependency must not use latest")
     else:
-        if names:
-            fail(f"{name}: kit agents other than research-lead must not inline MCP servers, got {names}")
+        if names and name not in PLAYWRIGHT_AGENTS:
+            fail(f"{name}: kit agents other than research-lead and the testing agents must not inline MCP servers, got {names}")
         if "ToolSearch" in declared_tools(name):
             fail(f"{name}: ToolSearch is only for research-lead (deferred Context7 discovery)")
-    if "playwright" in json.dumps(servers).lower() or "playwright" in str(data.get("tools", "")).lower():
-        fail(f"{name}: Playwright must not be inline in kit agents (opt-in via docs/MCP.md)")
+    if name in PLAYWRIGHT_AGENTS:
+        if names != ["playwright"] or "@playwright/mcp@1" not in json.dumps(servers):
+            fail(f"{name}: must inline only the pinned Playwright MCP (@playwright/mcp@1)")
+    elif "playwright" in json.dumps(servers).lower() or "playwright" in str(data.get("tools", "")).lower():
+        fail(f"{name}: Playwright may be inline only in testing-lead and test-runner")
 mcp_doc = ROOT / "docs" / "MCP.md"
-if not mcp_doc.exists() or "Off by default: Playwright" not in mcp_doc.read_text(encoding="utf-8"):
-    fail("docs/MCP.md must document Playwright as off by default")
+if not mcp_doc.exists() or "Enabled: Playwright (testing-lead and test-runner only)" not in mcp_doc.read_text(encoding="utf-8"):
+    fail("docs/MCP.md must document Playwright as enabled for testing-lead and test-runner only")
 
 # Required path-scoped rules are validated; host-project extras are allowed.
 for name in PATH_SCOPED_RULES:
