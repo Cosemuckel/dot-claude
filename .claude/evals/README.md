@@ -12,8 +12,8 @@ These scenarios test the behavioral contract of the kit, not just whether the fi
 6. **Failure loop:** testing FAIL → implementation correction → testing PASS/INCONCLUSIVE.
 7. **SHUT UP:** trivial questions produce trivial answers; complex internal work does not become a long
 user-facing transcript.
-8. **MCP routing:** Context7 appears (with ToolSearch) inline only in research-lead; Playwright is off by default for
-every agent (opt-in recipe in docs/MCP.md) and uses headless isolated browser state when enabled.
+8. **MCP routing:** Context7 appears (with ToolSearch) inline only in research-lead; Playwright is inline only in
+testing-lead and test-runner (pinned `@playwright/mcp@1`, headless isolated browser state); no other agent gets it.
 9. **No team mode:** no agent-team session is created by this package.
 10. **Model routing:** each agent's model and effort must equal the per-agent table in `docs/MODEL-AND-CONTEXT.md` (asserted by `structural_check.py`); only `claude-sonnet-5-5` and `claude-haiku-5-5` are allowed.
 11. **Audit mode:** AUDIT/DIAGNOSE use audit-lead/audit-worker, remain report-only, and do not silently enter

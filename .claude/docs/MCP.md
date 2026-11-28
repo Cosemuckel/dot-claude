@@ -10,12 +10,13 @@ current, version-specific library and framework documentation. Other leads do no
 tool lists short; delegate library-doc questions to research. A host project's own `.mcp.json` is separate; review it
 when strict MCP isolation matters.
 
-## Off by default: Playwright (UI/browser verification)
+## Enabled: Playwright (testing-lead and test-runner only)
 
-Playwright was removed from `testing-lead` and `test-runner` in 1.9.0 because its tool definitions cost context on
-every verification run. For a UI task, enable it for that project:
+Playwright is declared inline in `testing-lead` and `test-runner` and nowhere else; `evals/runtime_contracts.py` enforces
+that. 1.9.0 had removed it to save context on every verification run; it was restored because UI verification needs it.
+Needs Node.js 20+. The shipped frontmatter is:
 
-1. Needs Node.js 20+. Add to the `testing-lead` (and optionally `test-runner`) frontmatter, plus `ToolSearch` in `tools`:
+1. Declared in both agents' frontmatter:
 
    ```yaml
    mcpServers:
@@ -25,10 +26,10 @@ every verification run. For a UI task, enable it for that project:
          args: ["-y", "@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000"]
    ```
 
-2. Alternatively declare the same server in the project `.mcp.json`.
+2. Do not also declare it in the project `.mcp.json`; the project file currently holds only gortex.
 3. Check with `/agents` and `/mcp` (a server may show only while its owning subagent is active).
 
-The `@playwright/mcp@1` major line is pinned deliberately; upgrade it on purpose. Browser interactions can mutate
+The `@playwright/mcp@1` major line is pinned deliberately; upgrade it on purpose (the contract checks the pin). Browser interactions can mutate
 remote state: use test fixtures and isolated environments. Without Playwright, `testing-lead` reports INCONCLUSIVE for
 browser checks.
 

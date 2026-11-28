@@ -661,7 +661,8 @@ def check_budget_contract() -> None:
             errors.append(f"budget rule missing {phrase}")
 
 def check_mcp_and_docs() -> None:
-    # 1.9.0: Context7 is scoped to research-lead alone; no agent ships Playwright by default.
+    # 1.9.0: Context7 is scoped to research-lead alone. Playwright is allowed only in the testing agents (restored after 1.12.0).
+    playwright_agents = {"testing-lead", "test-runner"}
     for path in sorted(AGENTS.glob("*.md")):
         name = load_frontmatter(path).get("name", path.stem)
         data = agent(name)
@@ -676,8 +677,11 @@ def check_mcp_and_docs() -> None:
                 errors.append(f"{name} must not receive Context7 (research-lead only)")
             if "toolsearch" in str(data.get("tools", "")).lower():
                 errors.append(f"{name} must not carry ToolSearch (research-lead only)")
-        if "playwright" in servers:
-            errors.append(f"{name} must not ship Playwright MCP by default (opt-in per docs/MCP.md)")
+        if name in playwright_agents:
+            if "@playwright/mcp@1" not in servers:
+                errors.append(f"{name} missing pinned Playwright MCP (@playwright/mcp@1)")
+        elif "playwright" in servers:
+            errors.append(f"{name} must not ship Playwright MCP (testing-lead and test-runner only)")
     mcp_doc = (ROOT / "docs" / "MCP.md").read_text(encoding="utf-8")
     for needle in ("@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000", "mcpServers", ".mcp.json"):
         if needle not in mcp_doc:

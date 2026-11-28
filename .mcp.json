@@ -6,11 +6,6 @@
       "env": {
         "GORTEX_TOOLS": "facade-v1"
       }
-    },
-    "playwright": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000"]
     }
   }
 }
