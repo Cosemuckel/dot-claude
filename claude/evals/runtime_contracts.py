@@ -133,7 +133,7 @@ def check_capability_boundaries() -> None:
     orch_text = (AGENTS / "orchestrator.md").read_text(encoding="utf-8").lower()
     if "only permitted tool" not in orch_text or "runs inside an agent" not in orch_text:
         errors.append("orchestrator agent-only boundary is not explicit")
-    if tools_for("micro-reader") != {"Read", "Grep", "Glob"}:
+    if tools_for("micro-reader") != {"Read", "Grep", "Glob", "mcp__gortex__explore", "mcp__gortex__search", "mcp__gortex__read", "mcp__gortex__relations", "mcp__gortex__trace", "mcp__gortex__capabilities"}:
         errors.append("micro-reader capability drifted")
     for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker", "micro-reader"]:
         if "Agent" not in disallowed_for(name):
@@ -620,8 +620,16 @@ def check_roadmap_guard() -> None:
 def check_roadmap_wiring() -> None:
     settings = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
     hooks = settings.get("hooks", {})
-    if set(hooks) != {"PreToolUse", "SubagentStop", "Stop", "SessionEnd"}:
-        errors.append(f"settings hook events drifted: {sorted(hooks)} (no SessionStart/UserPromptSubmit hooks in 1.12.0)")
+    if set(hooks) != {"PreToolUse", "SubagentStop", "Stop", "SessionEnd", "SessionStart"}:
+        errors.append(f"settings hook events drifted: {sorted(hooks)} (1.12.0 adds only the gortex SessionStart; no UserPromptSubmit)")
+    session = hooks.get("SessionStart", [])
+    shipped = session[0].get("hooks", []) if isinstance(session, list) and len(session) == 1 and isinstance(session[0], dict) else []
+    args = shipped[0].get("args", []) if shipped and isinstance(shipped[0], dict) else []
+    if not (len(shipped) == 1 and isinstance(shipped[0], dict) and "matcher" not in session[0]
+            and shipped[0].get("type") == "command" and shipped[0].get("command") == "powershell"
+            and len(args) >= 2 and args[-2] == "-File" and str(args[-1]).endswith("/.claude/hooks/gortex_session_start.ps1")
+            and shipped[0].get("timeout") == 30):
+        errors.append(f"SessionStart must be exactly the shipped gortex hook (powershell -File .../gortex_session_start.ps1, timeout 30), got {session!r}")
     pre = hooks.get("PreToolUse", [])
     if len(pre) != 2:
         errors.append(f"PreToolUse should have exactly the Agent and roadmap entries, got {len(pre)}")

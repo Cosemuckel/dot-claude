@@ -33,7 +33,7 @@ EXPECTED_AGENTS = {
     "orchestrator": "claude-sonnet-5-5",
     "research-lead": "claude-haiku-5-5",
     "planning-lead": "claude-sonnet-5-5",
-    "implementation-lead": "claude-sonnet-5-5",
+    "implementation-lead": "claude-haiku-5-5",
     "testing-lead": "claude-haiku-5-5",
     "audit-lead": "claude-sonnet-5-5",
     "micro-reader": "claude-haiku-5-5",
@@ -194,9 +194,30 @@ hooks = settings.get("hooks", {})
 for group_name in ("PreToolUse", "SubagentStop", "Stop", "SessionEnd"):
     if group_name not in hooks:
         fail(f"missing {group_name} hook group")
-for group_name in ("SessionStart", "UserPromptSubmit"):
-    if group_name in hooks:
-        fail(f"{group_name} hooks were removed in 1.12.0 (no vault); found a {group_name} group")
+if "UserPromptSubmit" in hooks:
+    fail("UserPromptSubmit hooks were removed in 1.12.0 (no vault)")
+GORTEX_SCRIPT = "gortex_session_start.ps1"
+
+
+def is_gortex_session_start(hook: object) -> bool:
+    """The one shipped SessionStart command: repo-scoped gortex script, run via powershell with timeout 30."""
+    if not isinstance(hook, dict):
+        return False
+    args = hook.get("args", [])
+    return (hook.get("type") == "command" and hook.get("command") == "powershell" and isinstance(args, list)
+            and len(args) >= 2 and args[-2] == "-File" and str(args[-1]).endswith("/.claude/hooks/" + GORTEX_SCRIPT)
+            and hook.get("timeout") == 30)
+
+
+def is_gortex_entry(group_name: str, entry: dict) -> bool:
+    return group_name == "SessionStart" and any(is_gortex_session_start(h) for h in entry.get("hooks", []))
+
+
+session_start = hooks.get("SessionStart")
+if session_start is not None:
+    if not (isinstance(session_start, list) and len(session_start) == 1 and isinstance(session_start[0], dict)
+            and len(session_start[0].get("hooks", [])) == 1 and is_gortex_session_start(session_start[0]["hooks"][0])):
+        fail("SessionStart must be exactly the shipped repo-scoped gortex hook (powershell -File .../gortex_session_start.ps1, timeout 30)")
 
 prompt_hook_count = 0
 for group_name, entries in hooks.items():
@@ -207,7 +228,7 @@ for group_name, entries in hooks.items():
         if not isinstance(entry, dict):
             fail(f"{group_name}: hook entry must be a mapping")
             continue
-        if group_name not in ("Stop", "SessionEnd") and not entry.get("matcher"):
+        if group_name not in ("Stop", "SessionEnd") and not entry.get("matcher") and not is_gortex_entry(group_name, entry):
             fail(f"{group_name}: matcher is required")
         for hook in entry.get("hooks", []):
             if not isinstance(hook, dict) or hook.get("type") not in {"prompt", "command"}:
@@ -282,7 +303,8 @@ for group_name, entries in hooks.items():
             args = hook.get("args", [])
             exec_form = hook.get("command") == "py" and isinstance(args, list) and args[:1] == ["-3"]
             inline_form = str(hook.get("command", "")).startswith("py -3")
-            if not (exec_form or inline_form):
+            # The gortex SessionStart script is the documented powershell exception (no Python hook involved).
+            if not (exec_form or inline_form or is_gortex_session_start(hook)):
                 fail(f"{group_name}: command hook must use the `py -3` launcher")
 
 # The only remaining prompt hook is the SubagentStop completion review.
@@ -354,7 +376,7 @@ for phrase in ["only permitted tool", "every file, search, shell, MCP, edit, or 
         fail(f"orchestrator instructions missing hard-boundary phrase: {phrase}")
 
 micro = agent_defs.get("micro-reader", {})
-if micro.get("tools") != "Read, Grep, Glob":
+if micro.get("tools") != "Read, Grep, Glob, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities":
     fail("micro-reader must be Read/Grep/Glob only")
 if "Agent" not in disallowed("micro-reader"):
     fail("micro-reader must explicitly disallow Agent")
@@ -365,10 +387,10 @@ for name in ["research-worker", "plan-worker", "implementation-worker", "test-ru
 
 expected_tools = {
     "research-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch",
-    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer)",
-    "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader)",
+    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
+    "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities, mcp__gortex__edit, mcp__gortex__refactor",
     "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader)",
-    "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader)",
+    "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
 }
 for name, expected in expected_tools.items():
     if declared_tools(name) != expected:
@@ -672,6 +694,6 @@ print(f"Required skills present: {len(EXPECTED_SKILLS)}; host extras permitted")
 print(f"Rules: {len(list(RULES.glob('*.md')))} total; required path-scoped rules validated")
 print(f"Required playbooks present: {len(EXPECTED_PLAYBOOKS)-1}; host extras permitted")
 print("Watchdogs: deterministic Agent guard + deterministic Stop guard + 1 SubagentStop prompt hook + SessionEnd cleanup")
-print("Roadmap: roadmap_guard PreToolUse + roadmap-writer leaf + roadmap-protocol skill; no vault, no SessionStart/UserPromptSubmit hooks")
+print("Roadmap: roadmap_guard PreToolUse + roadmap-writer leaf + roadmap-protocol skill; no vault, no UserPromptSubmit hook, SessionStart only the gortex script")
 print("MCP: Context7 inline in research-lead only; Playwright opt-in (docs/MCP.md); host .mcp.json permitted")
 print("Runtime: hard Agent graph/budget guard is tested separately by runtime_contracts.py")

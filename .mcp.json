@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "gortex": {
+      "command": "gortex",
+      "args": ["mcp"],
+      "env": {
+        "GORTEX_TOOLS": "facade-v1"
+      }
+    }
+  }
+}

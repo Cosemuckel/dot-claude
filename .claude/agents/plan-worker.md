@@ -1,7 +1,7 @@
 ---
 name: plan-worker
 description: Focused read-only analysis worker for a bounded planning question delegated by planning-lead.
-tools: Read, Grep, Glob
+tools: Read, Grep, Glob, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities
 disallowedTools: Agent, Edit, Write, Bash
 model: claude-sonnet-5-5
 effort: low

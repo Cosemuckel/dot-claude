@@ -1,7 +1,7 @@
 ---
 name: implementation-worker
 description: Focused code-change worker for a bounded implementation unit delegated by implementation-lead.
-tools: Read, Grep, Glob, Edit, Write, Bash
+tools: Read, Grep, Glob, Edit, Write, Bash, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities, mcp__gortex__edit, mcp__gortex__refactor
 disallowedTools: Agent
 model: claude-haiku-5-5
 effort: high

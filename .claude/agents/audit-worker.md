@@ -1,7 +1,7 @@
 ---
 name: audit-worker
 description: Focused audit and diagnosis worker for one bounded investigation. Produces evidence-backed findings and is technically read-only.
-tools: Read, Grep, Glob, WebSearch, WebFetch
+tools: Read, Grep, Glob, WebSearch, WebFetch, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities
 disallowedTools: Agent, Edit, Write, Bash
 model: claude-sonnet-5-5
 effort: medium

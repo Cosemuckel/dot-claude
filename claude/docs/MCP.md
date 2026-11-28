@@ -36,3 +36,16 @@ browser checks.
 
 Not enabled. If native navigation is insufficient, opt in at project scope with a reviewed, pinned release. The package
 embeds no floating Git dependency; add it only when it beats native search/LSP for the project.
+
+## Gortex (code-intelligence graph)
+
+Project `.mcp.json` runs `gortex mcp` with `GORTEX_TOOLS=facade-v1`; the server talks to a shared daemon.
+
+1. Start the daemon: `gortex daemon start --detach`
+2. Track the repo: `gortex track <repo-path>`
+3. Check: `gortex daemon status`
+
+Read-only facades (audit, planning, micro-reader, plan-worker): `explore`, `search`, `read`, `relations`, `trace`,
+`capabilities`. `implementation-lead` and `implementation-worker`
+also get `edit` and `refactor`. Gortex's builtin ignore excludes `.claude/`, so package files are not indexed; use
+`Read`/`Grep` for them.

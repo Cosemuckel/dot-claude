@@ -14,7 +14,7 @@ Per-agent assignment (model / effort), asserted by `evals/structural_check.py`:
 | orchestrator | sonnet-5-5 | medium |
 | research-lead | haiku-5-5 | high |
 | planning-lead | sonnet-5-5 | medium |
-| implementation-lead | sonnet-5-5 | high |
+| implementation-lead | haiku-5-5 | high |
 | testing-lead | haiku-5-5 | high |
 | audit-lead | sonnet-5-5 | medium |
 | micro-reader | haiku-5-5 | low |

@@ -11,7 +11,7 @@
   return conclusions plus exact references.
 - `micro-reader` for one fact, value, or short call path. Stop once answered; never retry a failing
   approach without new evidence.
-- Navigate with symbols/LSP, else targeted `Read`/`Grep`/`Glob`.
+- Navigate by symbol: gortex facades, else `Read`/`Grep`/`Glob`.
 
 ## Engineering
 - Smallest solution that fits existing patterns and conventions; abstract only for demonstrated repetition;

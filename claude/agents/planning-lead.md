@@ -1,7 +1,7 @@
 ---
 name: planning-lead
 description: Planning lead for coding tasks. Produces one implementation-ready direction from repository evidence.
-tools: Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer)
+tools: Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities
 disallowedTools: Agent(Explore), Agent(Plan), Agent(general-purpose), Edit, Write, Bash
 model: claude-sonnet-5-5
 effort: medium
