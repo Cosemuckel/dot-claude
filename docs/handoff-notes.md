@@ -5,8 +5,8 @@ Context and TODOs recorded for later sessions. Not part of the kit runtime.
 ## A) Cost-reduction goals (from user's usage analysis)
 
 1. Reduce parent conversation growth. Largest sessions consume hundreds of millions of cache-read tokens.
-   TODO: workflow where the main agent periodically writes a compact working-state summary and starts a
-   fresh session instead of accumulating history.
+   Status: addressed by the `session-handoff` skill (compact state summary + fresh session); evaluate in
+   real use (see "Open TODO (2026-11-28)").
 2. Make subagents context-isolated. Subagents total about 3.83B cache reads.
    TODO: give subagents a concise task description, relevant paths, acceptance criteria and only the
    necessary project instructions. Never pass investigation histories.
@@ -25,5 +25,38 @@ Gemini/Groq `cloud_infer.py` fix plan (user approved in principle, not started):
 - Add a `cloud_infer.py models` command.
 - Update mock tests and docs.
 - Re-run `smoke` once from pumpfun-bot.
-- Re-apply the kit upgrade to both projects.
-Note: the kit source for `cloud_infer.py` is `claude/hooks/cloud_infer.py` (uncommitted edits present, kit 1.8.0).
+- Re-apply the kit upgrade to both projects (status: `study_platform_2-0` is on 1.12.0; `pumpfun-bot` still
+  pending, see below).
+Note: the kit source for `cloud_infer.py` is `claude/hooks/cloud_infer.py`. As of kit 1.12.0 it only serves
+the five repo jobs, and `smoke`/`--bench` run all five (the earlier "uncommitted edits, kit 1.8.0" note is stale).
+
+## Open TODO (2026-11-28)
+
+- [ ] Gemini/Groq `cloud_infer` fix for `pumpfun-bot` and `study_platform_2-0` (plan in section B). Re-check
+  the plan items against the current `claude/hooks/cloud_infer.py` (five repo jobs; `smoke`/`--bench` run all
+  five): default models `gemini-3.5-flash-lite` / `openai/gpt-oss-20b`, `model_not_found` + `overloaded`
+  codes, 404/auth must not trip the breaker, `models` command, mocks/docs, one `smoke` run from pumpfun-bot.
+- [ ] Install kit 1.12.0 into `pumpfun-bot` (only `study_platform_2-0` is upgraded): run
+  `claude/tools/kit_upgrade.py --check`, then `--apply`.
+- [ ] Install kit 1.12.0 into THIS repo's live `.claude/` (still stale v1.4.2, 34 rules; `claude/` is the source).
+- [ ] In `study_platform_2-0` new session: tell it the system changed (no vault); move the roadmap into the
+  project root as `ROADMAP.md` in the new format (see `claude/docs/UPGRADE-1.12.0.md`), put other plans in
+  `docs/`, then delete `project-vault/` and the `obsidian` branch; restart the session to load new
+  hooks/agents.
+- [ ] Fix `evals/kit_upgrade_check.py` when run inside an installed project that has `.cloud/`:
+  `FileExistsError` at `(dirty / ".cloud").mkdir()` (~lines 314/316/457/317); use `exist_ok=True`.
+- [ ] Always-loaded text has only 6 B headroom (7,994 / 8,000): trim before adding anything.
+- [ ] Live-test (not covered by evals): nested spawn orchestrator -> planning-lead -> roadmap-writer at depth 2
+  (`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`) and nested-call identification in `agent_guard`; planning-lead no
+  longer has `permissionMode: plan` (verify the nested writer can edit); parallel independent Milestones; the
+  strictly linear WP flow (implementers never test; main dispatches testing-lead).
+- [ ] Eval gaps: mutation-test the new `roadmap_guard`/`agent_guard` checks; test symlink escapes and paths
+  with spaces in `roadmap_guard`.
+- [ ] Not encoded: a separate "WP failed its test -> back to implementer" branch beyond the existing
+  one-rework-then-blocked rule.
+- [ ] Known loosening to revisit: roadmap-writer calls are budget-exempt (only the cap of 16 per prompt bounds
+  them); Bash cost-watchdog hook removed with no replacement; one Haiku SubagentStop prompt hook remains
+  (cutting it = more savings).
+- [ ] Parent-session growth (A.1): evaluate the `session-handoff` skill in real use; consider disabling the
+  global `computer-use` MCP in `~/.claude` if unused.
+- [ ] Housekeeping: LF/CRLF warnings in the working copy (consider `.gitattributes`).
