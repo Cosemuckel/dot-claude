@@ -19,3 +19,7 @@ They do not replace:
 
 Do not use a playbook for trivial lookups, tiny edits, simple questions, or a narrow diagnostic/audit task whose
 workflow is already obvious. A selected playbook does not create another orchestration tier.
+
+`milestone-run`: Milestone/work-package execution (formulate, dissect, wave loop, completion) for big requests and for
+findings too large to fix inline; the plan lives in the project-root `ROADMAP.md` (recorded by `roadmap-writer`, sent by `planning-lead` for add/plan and by the orchestrator for mark).
+TRIVIAL/SMALL work skips it.

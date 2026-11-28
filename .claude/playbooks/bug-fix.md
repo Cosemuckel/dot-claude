@@ -12,5 +12,8 @@ failure and remedy are already clear.
 6. Independently verify the relevant behavior.
 7. Report the observed cause, change, and verification result.
 
+A fix too large to do inline (found by a tester or audit) becomes a new fix-series Milestone (`playbooks/milestone-run.md`)
+instead of expanding this fix.
+
 Do not patch symptoms before understanding the failure. Do not weaken tests to make the failure disappear. If the
 issue cannot be reproduced, report what evidence is missing instead of inventing a fix.

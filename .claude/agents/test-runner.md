@@ -1,21 +1,17 @@
 ---
 name: test-runner
-description: >-
-  Focused verification worker for a bounded test, build, lint, typecheck, regression, browser check, or other concrete
-  verification delegated by testing-lead.
-tools: Read, Grep, Glob, Bash, ToolSearch
+description: Focused verification worker for one bounded test, build, lint, typecheck, or regression check delegated by testing-lead.
+tools: Read, Grep, Glob, Bash
 disallowedTools: Agent, Edit, Write
 model: claude-haiku-5-5
 effort: medium
 maxTurns: 10
-mcpServers:
-  - playwright:
-      type: stdio
-      command: npx
-      args: ["-y", "@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000"]
 skills:
   - verification-protocol
 ---
+
+Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
+Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), never "I have launched an agent to ...".
 
 ## Output contract
 

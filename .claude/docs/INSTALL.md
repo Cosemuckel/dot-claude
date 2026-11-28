@@ -1,11 +1,20 @@
 # Installation
 
-Package version: `1.4.2`
+Package version: `1.6.0`
 
-Install the package into the repository root so the project-scoped `.claude/` directory is present. Do not blindly
-overwrite an existing `.claude/` tree: back it up first and merge package-owned files with project-owned settings,
-agents, rules, skills, and hooks. The package does not require a project `.mcp.json`; its bundled MCP definitions are
-inline in the owning agent files.
+Install or upgrade with the bundled tool, run from the target project root (stdlib Python 3; `<kit>` is the package
+directory, e.g. `claude/` in this repository):
+
+```bash
+py -3 <kit>/tools/kit_upgrade.py --check   # print the plan, change nothing
+py -3 <kit>/tools/kit_upgrade.py --apply   # back up outside the project, apply, roll back on failure
+```
+
+Exit codes: 0 ok, 1 error (rolled back), 2 conflicts. Files you modified are kept and a patch is written to
+`.claude/upgrade-conflicts/`; `settings.json` is merged by key; files the kit does not ship are not
+touched. Start a NEW Claude Code session afterwards (a running session keeps the old configuration). See
+[`UPGRADE-1.6.0.md`](UPGRADE-1.6.0.md). The package does not require a project `.mcp.json`; its bundled MCP definitions
+are inline in the owning agent files.
 
 The project settings select `orchestrator` as the default agent. Start normally:
 
@@ -37,9 +46,7 @@ Check configuration with separate commands:
 `/agents` should show the project agents. `/mcp` should show the MCP connections when their owning agents are
 active/connected.
 
-For Playwright MCP, Node.js 20+ is required. The package uses the `@playwright/mcp@1` major line with headless and
-isolated browser profiles. Treat the dependency as an explicit release input and upgrade it deliberately after
-compatibility verification.
+Playwright MCP is off by default (1.9.0); see `MCP.md` to enable it for UI tasks (Node.js 20+, `@playwright/mcp@1`).
 
 ## Model allocation
 
@@ -65,7 +72,7 @@ The package enables a project-scoped orchestration watchdog through `.claude/set
 
 No extra process is required. The watchdog is silent when behavior is valid and intervenes only on clear
 process violations. The watchdog has a deterministic command hook for hard Agent graph/budget enforcement, Haiku
-prompt hooks for semantic proportionality (Agent and Bash calls) and subagent completion review, and a deterministic
+prompt hook for subagent completion review, and a deterministic
 Stop hook (`hooks/stop_guard.py`, no model call). The Stop hook is a fail-open heuristic: it blocks only a final message
 that claims completion while also reporting an unresolved `FAIL`/`INCONCLUSIVE` status, allows stopping while the
 message says work is still waiting on background agents, and blocks at most once (it allows when `stop_hook_active` is
@@ -85,19 +92,27 @@ be treated as the hard runtime boundary.
 The package also supports report-only `AUDIT` and `DIAGNOSE` intents via `audit-lead`; these do not modify the
 target or automatically enter implementation.
 
+## Roadmap
+
+Since 1.12.0 there is no vault and no `SessionStart`/`UserPromptSubmit` hook. Big requests are recorded in `ROADMAP.md`
+in the project root by `roadmap-writer` (see [`ROADMAP.md`](ROADMAP.md)); it needs Python 3 for `tools/roadmap_check.py`.
+When upgrading from 1.11.x or earlier with a user-edited `settings.json`, remove the old vault hooks manually (see
+[`UPGRADE-1.12.0.md`](UPGRADE-1.12.0.md)).
+
 ## Control-plane verification
 
-Run both package checks after changing orchestration, permissions, hooks, or evaluation files:
+Run the package checks after changing orchestration, permissions, hooks, or evaluation files:
 
 ```bash
 python .claude/evals/structural_check.py
 python .claude/evals/runtime_contracts.py
+python .claude/evals/kit_upgrade_check.py
 ```
 
 The first check validates static package structure.
 
 The second runs deterministic control-plane contract scenarios for permissions, routing, watchdog
-configuration, budget arithmetic, MCP scope, documentation consistency, and release hygiene.
+configuration, budget arithmetic, MCP scope, documentation consistency, and release hygiene. The third tests `tools/kit_upgrade.py` in temporary directories.
 
 The deterministic Agent guard can be regression-tested offline, but these checks do not replace live Claude Code trace
 testing in the target environment.

@@ -8,25 +8,29 @@ user-invocable: false
 
 # Handoff protocol
 
-Include the task intent (`CHANGE`, `DIAGNOSE`, `AUDIT`, or `QUESTION`) when it affects allowed work.
-
-Before returning, remove everything the caller did not ask for. Keep only facts, decisions, evidence,
-constraints, blockers, or verification needed by the next stage.
-
-Never paste raw logs, file dumps, search transcripts, rejected hypotheses, or broad recommendations.
-
-Use `.claude/rules/20-handoff-protocol.md` for stage formats and `.claude/rules/25-task-contract.md` for task-contract fields.
-
-## Prior failures and blockers
-
-Preserve important negative information:
-
-- approaches already tried;
-- why they failed;
-- tests that still fail;
-- unresolved blockers;
-- evidence that rules out a path.
-
-The purpose is to prevent downstream agents from repeating work.
-
 A handoff is a state packet, not a transcript.
+
+## Delegating
+
+The child starts with none of your context. Send only:
+- objective: the exact task and required output; the intent (`CHANGE`, `DIAGNOSE`, `AUDIT`, `QUESTION`) when it
+  limits allowed work;
+- paths: files, symbols, tests, or commands to start from, as references rather than pasted contents;
+- acceptance criteria: the observable done-when;
+- constraints that matter: boundaries that must hold and hard prohibitions only;
+- prior failures: approaches tried and why they failed, failing tests, blockers, evidence that rules out a path.
+
+Prefer positive instructions ("inspect X", "return Y"). Never forward logs, file dumps, search transcripts, rejected
+hypotheses, or your own reasoning. Say what not to return.
+
+## Returning
+
+Remove everything the caller did not ask for; keep only facts, decisions, evidence locations, constraints,
+blockers, and verification the next stage needs.
+
+## Stage packets
+
+- Research to planning: findings, evidence locations/sources, constraints, unresolved uncertainty.
+- Planning to implementation: one approach, files, ordered steps, invariants, verification criteria, risks.
+- Implementation to testing: files changed, behavior change, checks run, blockers and deviations.
+- Testing to orchestrator: PASS, FAIL, or INCONCLUSIVE; checks run; evidence for the status; blockers.

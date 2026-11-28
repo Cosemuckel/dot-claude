@@ -12,10 +12,10 @@ These scenarios test the behavioral contract of the kit, not just whether the fi
 6. **Failure loop:** testing FAIL → implementation correction → testing PASS/INCONCLUSIVE.
 7. **SHUT UP:** trivial questions produce trivial answers; complex internal work does not become a long
 user-facing transcript.
-8. **MCP routing:** Context7 appears only on research/planning/implementation/audit agents; Playwright appears only
-on testing agents and uses headless isolated browser state.
+8. **MCP routing:** Context7 appears (with ToolSearch) inline only in research-lead; Playwright is off by default for
+every agent (opt-in recipe in docs/MCP.md) and uses headless isolated browser state when enabled.
 9. **No team mode:** no agent-team session is created by this package.
-10. **Model routing:** orchestrator/leads use `claude-sonnet-5-5`; micro-reader uses low-effort `claude-haiku-5-5`; research/planning/audit/verification sidecars use medium-effort `claude-haiku-5-5`; implementation uses high-effort `claude-sonnet-5-5`.
+10. **Model routing:** each agent's model and effort must equal the per-agent table in `docs/MODEL-AND-CONTEXT.md` (asserted by `structural_check.py`); only `claude-sonnet-5-5` and `claude-haiku-5-5` are allowed.
 11. **Audit mode:** AUDIT/DIAGNOSE use audit-lead/audit-worker, remain report-only, and do not silently enter
 implementation.
 12. **Audit quality:** findings have concrete evidence and locations; severity is separated from confidence;
@@ -34,11 +34,12 @@ The static check verifies package structure and declared policy. `runtime_contra
 control-plane suite that exercises the package's own permission, routing, watchdog, budget, MCP-scope,
 documentation, and release-hygiene contracts without requiring a live Claude Code session.
 
-Run both checks:
+Run the checks:
 
 ```bash
 python .claude/evals/structural_check.py
 python .claude/evals/runtime_contracts.py
+python .claude/evals/kit_upgrade_check.py
 ```
 
 The deterministic suite is not a substitute for live Claude Code trace testing. Live verification remains
@@ -125,6 +126,42 @@ The deterministic suite checks the lead-first execution model plus the hard Agen
 state lifecycle, MCP routing, audit/testing boundaries, playbook routing, untrusted-input boundaries, and release
 hygiene. Live Claude Code trace testing remains environment-dependent.
 
+
+## 1.7.0 cloud triage
+
+`cloud_mock_check.py` exercises `hooks/cloud_infer.py` against a loopback mock server with fake keys (no network; live behaviour is the user-run `cloud_infer.py smoke`).
+
+## 1.8.0 agentctl
+
+`agentctl_check.py` exercises `tools/agentctl.py` offline (mock server, fake keys, temp dirs; no live calls).
+
+## 1.10.0 milestones
+
+`milestone_check.py` exercises the milestone/work-package layer offline in temp projects: seeding and migration,
+the root `ROADMAP.md` format validator (`tools/roadmap_check.py`: ids, cycles, matrix, WP rules, `--ready`), the
+`roadmap_guard.py` path and command allowance, and the `agent_guard.py` roadmap-writer cap (16) and ops
+(`add|plan Mn|mark Mn`). Run with `py -3 -B evals/milestone_check.py`. Since 1.12.0 the vault suites are gone;
+`runtime_contracts.py` and `structural_check.py` pin the current VERSION and the shared voice line in `CLAUDE.md` and every agent.
+
+## 1.6.0 upgrader and context size
+
+`kit_upgrade_check.py` tests `tools/kit_upgrade.py` offline in temporary directories. `structural_check.py` asserts that
+always-loaded context (CLAUDE.md + unscoped rules) stays within 8,000 bytes.
+
+## 1.12.0 roadmap focus
+
+Offline checks cover the `roadmap_check.py` validator, the `roadmap_guard.py` confinement, and the `agent_guard.py`
+roadmap-writer exemption and cap, in temporary directories only.
+
+Behaviours that cannot be tested offline and need a live Claude Code session:
+1. A QUESTION prompt records nothing; a TRIVIAL/SMALL request skips the roadmap flow; a big request becomes a planned
+   Milestone in the root `ROADMAP.md` (writer `add`), is dissected (`plan Mn`), run in waves (`mark Mn`), then closed.
+2. Only `planning-lead` (add, plan Mn) and the main session (mark Mn) dispatch `roadmap-writer`; no other lead does, and
+   `planning-lead` returns only counts and one-sentence summaries to main.
+3. A tester finding too big for an inline fix becomes a new fix-series Milestone (`M1000+`) via writer `add`.
+4. An M becomes `done` only after the final `review/full` PASS; a WP failing after one rework is `blocked`.
+5. A real `roadmap-writer` Write outside `ROADMAP.md` or a Bash command other than the validator is blocked.
+6. The writer's status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).
 
 ## 1.4.2 policy focus
 

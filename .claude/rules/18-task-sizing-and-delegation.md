@@ -1,21 +1,24 @@
 # Task sizing and delegation budgets
 
-Every user request gets one intent and one complexity class before the first agent is spawned. Intent selects
-the workflow; complexity controls the descendant-agent budget.
+Before the first agent call, give each request one intent (`CHANGE`, `DIAGNOSE`, `AUDIT`, `QUESTION`) and one class;
+class sets the budget of descendant agent calls per user prompt.
 
-| Class | Typical work | Total descendant-agent budget | Research | Planning | Fan-out |
+| Class | Typical work | Budget | Research | Planning | Fan-out |
 |---|---|---:|---|---|---|
-| TRIVIAL | narrow fact, tiny edit, toy/example, deterministic local change | 4 | forbidden | forbidden | one path only |
-| SMALL | bounded local/multi-file change, straightforward small feature with known stack | 6 | forbidden by default; one narrow `micro-reader` only for a named blocking repository fact | forbidden for implementation work | one path at a time |
-| MODERATE | cross-cutting change, meaningful ambiguity/integration, non-trivial feature | 12 | allowed when material to the result | allowed when it changes the implementation direction | independent work only |
-| COMPLEX | large, risky, multi-system, or materially uncertain work | 24 | allowed and bounded | allowed and bounded | independent work only |
+| TRIVIAL | narrow fact, tiny deterministic edit | 4 | forbidden | forbidden | one path |
+| SMALL | bounded local or multi-file change | 6 | forbidden; one `micro-reader` for a named blocking fact | forbidden | one path at a time |
+| MODERATE | cross-cutting, real ambiguity | 12 | when material | when it changes direction | independent work only |
+| COMPLEX | large, risky, multi-system | 24 | bounded | bounded | independent work only |
 
-The budget counts every descendant agent call for the current user task, including stage leads, specialists,
-and `micro-reader`. Direct tool use inside a stage lead does not consume the descendant-agent budget.
+Every descendant call counts; direct tool use inside a lead does not. `roadmap-writer` calls are exempt: they carry a
+`ROADMAP OP:` header instead of the control block, capped at 16 per prompt; sent by `planning-lead` (`add`, `plan Mn`) and the orchestrator (`mark Mn`).
 
-## Mandatory orchestration control block
+Big requests become Milestones in the root ROADMAP.md (`milestone-planning` skill, `milestone-run` playbook);
+TRIVIAL/SMALL skip ROADMAP.md.
 
-Every `Agent` handoff must include:
+## Control block
+
+Every `Agent` handoff (except `roadmap-writer`) starts with:
 
 ```text
 ORCHESTRATION CONTROL
@@ -26,45 +29,16 @@ purpose: <one sentence>
 research: forbidden | exception-only | allowed
 ```
 
-`budget_after` must equal `budget_before - 1`. These two fields are a compact handoff ledger, not the shared
-concurrency counter. In parallel Agent calls, multiple siblings may legitimately carry the same `budget_before`
-snapshot; the deterministic runtime guard atomically counts accepted Agent calls for the current `prompt_id` and is
-the source of truth for the hard limit. Never increase, reset, replenish, or omit the task class/budget. If the
-guard reports exhaustion, do not spawn another agent.
+`budget_after` = `budget_before` - 1. The deterministic runtime guard counts accepted calls per Claude Code
+`prompt_id` and is the source of truth; siblings in parallel Agent calls may share a `budget_before`. Never raise,
+reset, or omit the class or budget; on exhaustion, stop spawning.
 
-## Proportionality gates
+## Proportionality
 
-TRIVIAL tasks do not use `research-lead`, `planning-lead`, a playbook, or parallel workers. For a code change,
-use one direct implementation path and focused verification only when it materially establishes the requested result.
-
-SMALL implementation tasks do not use `research-lead` or `planning-lead` by default. A single `micro-reader` is
-allowed only when a named repository fact blocks implementation. External research is not justified merely for
-completeness.
-
-MODERATE and COMPLEX tasks may use research, planning, playbooks, and specialist fan-out, but each additional
-agent must add context isolation, independent work, or a fresh verification perspective.
-
-Research is opt-in, not a ritual. The descendant-agent budget never resets between stages or retries. A research
-call must name the concrete uncertainty it resolves and the downstream decision that depends on it. The runtime
-guard keys the budget to Claude Code's `prompt_id`, so a genuinely new user prompt gets a fresh budget while retries
-and descendant stages within the same prompt do not.
-
-Planning is also proportional. Straightforward work with an obvious implementation path should skip a planning
-stage even when it is technically possible.
-
-Parallel Agent calls are allowed when the workstreams are independent and have no shared-write or ordering
-dependency. Same-file edits stay in one context.
-
-## Failure and stopping behavior
-
-A failure does not grant a new budget. Use the remaining budget to correct the concrete failure and verify it.
-
-Reaching the requested outcome ends orchestration immediately. Do not spend unused budget merely because it exists.
-
-## Intent-specific gates
-
-`CHANGE` uses the implementation workflow. `DIAGNOSE` and `AUDIT` are report-only and must not enter
-implementation merely because a defect is discovered. `QUESTION` stays on the narrowest answer path.
-
-For audits/diagnosis, high-impact candidate findings should receive a false-positive or independent verification
-pass when budget permits.
+- TRIVIAL and SMALL: no `research-lead` or `planning-lead` (the guard rejects them); TRIVIAL also no playbook or
+  parallel workers. MODERATE/COMPLEX: each extra agent must add isolation, independent work, or fresh verification.
+- Research is opt-in, not a ritual: name the uncertainty it resolves and the decision that depends on it.
+  Skip planning when the path is obvious.
+- Parallel Agent calls only for independent work with no shared writes; same-file edits stay in one context.
+- A failure or retry grants no new budget; fix the concrete failure. Stop once the outcome is reached.
+- `DIAGNOSE` and `AUDIT` never become implementation.

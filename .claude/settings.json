@@ -9,7 +9,13 @@
     "deny": [
       "Agent(Explore)",
       "Agent(Plan)",
-      "Agent(general-purpose)"
+      "Agent(general-purpose)",
+      "Edit(.claude/cloud.json)",
+      "Write(.claude/cloud.json)"
+    ],
+    "allow": [
+      "Bash(py -3 *roadmap_check.py *)",
+      "Bash(py -3 *agentctl.py *)"
     ]
   },
   "hooks": {
@@ -20,28 +26,26 @@
           {
             "type": "command",
             "command": "py",
-            "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"],
+            "args": [
+              "-3",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"
+            ],
             "timeout": 5,
             "onFailure": "block"
-          },
-          {
-            "type": "prompt",
-            "model": "claude-haiku-5-5",
-            "timeout": 15,
-            "continueOnBlock": true,
-            "prompt": "You are the semantic orchestration watchdog. A deterministic command hook has already enforced the parent\u2192child graph, named subagent, task-class consistency, and global descendant budget. Inspect the proposed Agent call only for proportionality and task-contract quality.\n\nCheck:\n- TRIVIAL avoids research, planning, playbooks, and unnecessary fan-out.\n- SMALL uses research/planning only for a named blocking fact and does not create avoidable fan-out.\n- MODERATE/COMPLEX delegation has a concrete context-isolation, independent-work, or fresh-verification reason.\n- Research calls state the uncertainty resolved and downstream decision affected.\n- Parallel calls have no shared-write or ordering dependency.\n- `purpose` is concrete rather than decorative.\n\nDo not re-litigate the deterministic graph or budget gate. Do not block a valid technical strategy merely because another strategy is possible.\nReturn JSON only:\n{\"ok\":true}\nor\n{\"ok\":false,\"reason\":\"one concise corrective instruction\"}\n\nHook input:\n$ARGUMENTS"
           }
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Write|Edit|Bash|Read|Grep|Glob",
         "hooks": [
           {
-            "type": "prompt",
-            "model": "claude-haiku-5-5",
-            "timeout": 12,
-            "continueOnBlock": true,
-            "prompt": "You are a cost-control watchdog for Bash commands.\nInspect only the proposed command. Block it only when it is an obvious high-volume context dump whose output is unlikely to be necessary in full.\n\nBlock examples:\n- printing an entire large file when a targeted read/search would answer the question;\n- recursively dumping a repository;\n- unbounded grep/find output for a narrow fact;\n- dumping a huge log or diff into the model.\n\nAllow normal build, test, lint, formatting, and deployment commands even when their output may be large.\nDo not second-guess legitimate commands.\nReturn JSON only:\n{\"ok\":true}\nor\n{\"ok\":false,\"reason\":\"Use a focused command or redirect/filter the output; one concise alternative.\"}\n\nHook input:\n$ARGUMENTS"
+            "type": "command",
+            "command": "py",
+            "args": [
+              "-3",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/roadmap_guard.py"
+            ],
+            "timeout": 5
           }
         ]
       }
@@ -66,7 +70,10 @@
           {
             "type": "command",
             "command": "py",
-            "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop_guard.py"],
+            "args": [
+              "-3",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop_guard.py"
+            ],
             "timeout": 5
           }
         ]
@@ -78,7 +85,10 @@
           {
             "type": "command",
             "command": "py",
-            "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"],
+            "args": [
+              "-3",
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"
+            ],
             "timeout": 5
           }
         ]

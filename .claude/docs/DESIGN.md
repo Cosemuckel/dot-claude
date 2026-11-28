@@ -61,18 +61,19 @@ Prefer one authoritative instruction over duplicated guidance across CLAUDE.md, 
 
 ## 6. MCP isolation
 
-Context7 and Playwright remain inline-scoped to agents that need them. The orchestrator has no MCP access.
+Context7 is inline-scoped to `research-lead`; Playwright is off by default and enabled per project (`MCP.md`). The orchestrator has no MCP access.
 
 Serena is optional and documented only.
 
 ## 7. Model routing
 
 The package permits exactly two pinned IDs: `claude-sonnet-5-5` and `claude-haiku-5-5`. The main orchestrator, stage
-leads, and implementation worker use Sonnet 5.5. Narrow workers and semantic watchdog hooks use Haiku 5.5. No
+planning/audit/implementation leads, `plan-worker`, and `audit-worker` use Sonnet 5.5. `research-lead`,
+`testing-lead`, `implementation-worker`, the other workers, and semantic watchdog hooks use Haiku 5.5. No
 alias-based fallback or escalation to any other model is permitted. If a pinned ID is unavailable, report a blocker.
 
-Effort remains workload-aware: `micro-reader` uses low effort; research, planning, audit, and verification sidecars
-use medium effort; implementation uses high effort; the orchestrator and other leads use medium effort by default.
+Per-agent model/effort is fixed in each agent's frontmatter and asserted by `structural_check.py`; the table is in
+`docs/MODEL-AND-CONTEXT.md`.
 
 ## 8. Verification
 
@@ -84,9 +85,27 @@ It may parallelize independent checks but never edits the implementation.
 The package watchdog has two layers. A deterministic `PreToolUse` command hook enforces the parent→child graph, named
 subagent requirement, task-class consistency, and the per-user-prompt descendant budget. A deterministic, fail-open
 `Stop` command hook blocks only a final message that claims completion while reporting an unresolved
-`FAIL`/`INCONCLUSIVE` status (allowing stops that wait on background agents, and blocking at most once). Prompt hooks
-provide semantic proportionality review (`PreToolUse` Agent/Bash) and subagent completion review (`SubagentStop`).
+`FAIL`/`INCONCLUSIVE` status (allowing stops that wait on background agents, and blocking at most once). The `agent_guard.py`
+hook also rejects `research-lead`/`planning-lead` for TRIVIAL/SMALL work. A prompt hook provides subagent completion
+review (`SubagentStop`); the former Agent-proportionality and Bash dump-guard prompt hooks were removed in 1.9.0.
 The completion hooks are not independent execution of tests.
+
+### Roadmap (1.12.0)
+
+The project vault (1.5.0-1.11.0: `project-vault/`, branch `obsidian`, `vault_ctl`, `vault-keeper`, session hooks) is
+removed. Its upkeep cost (hooks per prompt, git worktree, schema migrations, user-edit sync) exceeded its value; input is
+now manual via the main chat. The single plan record is `ROADMAP.md` in the project root, written only by the Haiku
+`roadmap-writer` (confined by `hooks/roadmap_guard.py`) and checked by the read-only `tools/roadmap_check.py`; other plans
+and design documents live in the project's `docs/`. See `ROADMAP.md` in this folder.
+
+Milestones are the plan layer above execution: a big request, or a finding too big for an inline fix, becomes one or more
+Milestones, each dissected into a WP table with dependencies, write scopes, and a call estimate. `planning-lead` records `add`/`plan Mn`
+itself via the writer and reports back only counts and one-sentence summaries (no tables relayed through main); the main
+session dispatches the writer only for `mark Mn` (cap 16 per prompt, budget-exempt) and runs ready WPs in parallel, one lead per WP, starting a
+WP only if its `calls` fit the remaining budget; status lives in `ROADMAP.md`, so a fresh prompt resumes. Build WPs are followed by a
+surface test dispatched by main (implementers never test); deep checks are a separate final `review/full` WP. Trade-off: extra planner and writer calls
+for resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it. Dropping the vault trades automatic user-edit
+detection and per-commit history (use the project's own git for `ROADMAP.md`) for far less machinery.
 
 ## 10. Cost and context control
 

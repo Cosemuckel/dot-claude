@@ -1,3 +1,19 @@
+---
+paths:
+  - "package.json"
+  - "requirements*.txt"
+  - "pyproject.toml"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/yarn.lock"
+  - "**/poetry.lock"
+  - "**/uv.lock"
+  - "go.mod"
+  - "go.sum"
+  - "Cargo.toml"
+  - "Cargo.lock"
+---
+
 # Dependencies and external libraries
 
 Before adding a dependency:

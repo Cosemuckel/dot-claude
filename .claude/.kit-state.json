@@ -1,0 +1,189 @@
+{
+ "files": {
+  "CLAUDE.md": "e2bf808ef56a5f7d018f4fb510f2947abb8d4df0aca33e63e843e4703c439964",
+  "MANIFEST.txt": "d28ef8003f98e2134af0ce553fb17da35a6e143ff52b001fef6c4a31dffd083f",
+  "VERSION": "c92df6bdde330be219d62f48ec6490b01889436f2f59027aab200e74de619168",
+  "agents/audit-lead.md": "c104fbd3e394a26911d795b568aa668472fbbe38da4dd23080cb37539dfeaad8",
+  "agents/audit-worker.md": "23bcc867c1ad16a95b69785d8452c58da94979fb2c74c0329fecd1db3a159d2a",
+  "agents/implementation-lead.md": "2f5d9f9d80f8f39001db1affaf9bda1ead5c2c896c23b7beafb38ddb24781a02",
+  "agents/implementation-worker.md": "6f126a91dfc75545d18eb0c4c74be61478158ca44d3b0c3d364189c24205b93a",
+  "agents/micro-reader.md": "fefbc1514b97474174594162ae859cfa8411c317350b27d896bc21562c65fd91",
+  "agents/orchestrator.md": "26e04daf6adfbd6a88e0740d4437caa612d919f05ce3f05c79f02bc022f3138c",
+  "agents/plan-worker.md": "d77b72612de5e721b6b49ed5f5fd0233e0fcb7af51a054984d9c1b2a7e2a0b2b",
+  "agents/planning-lead.md": "1baab35d2a111626309b00c0ca8605a2341f6ce072edb549f74b4e1f9eb364f6",
+  "agents/research-lead.md": "0e20d9ac2b5b113664788e23f35870d6f13a3da2066295d8593abb814b6b27d5",
+  "agents/research-worker.md": "346955ebc600df41bfe6bd352c58b34b3566c414bd5f6d235164dee034ea0934",
+  "agents/roadmap-writer.md": "91079d0e92d98dfa84f5a1b1390ea274e1e8a1919d382a38cb1ba37cea887bc1",
+  "agents/test-runner.md": "86f7a7435dc23e19e057d4dc9142a820152e54376ad043b62fefdbeab9bff0c0",
+  "agents/testing-lead.md": "08960e25d4ede29a562a169a9c8422a8b4c7d478616a3e57daad59f5aaac60b6",
+  "docs/AUDITING.md": "5f5e0b431c742e0817585364f3cabe8a720bcf0b614f184327080c18a7f26e78",
+  "docs/CLOUD.md": "4d131af24dc2e7f79fd129f47b1389bc987be9b30c4a1a7d976716ee03a8335f",
+  "docs/COST-CONTROL.md": "140484280cdef641349fd9975b1e2efd737497842f0f70aff92c3cec2d551e60",
+  "docs/DESIGN.md": "30321bc9a221f2ecd16b6f8abb99ff37b3534fcc535456781149b7a6180d578e",
+  "docs/INSTALL.md": "741c945c56590619344a1691360292a6b7d8bd356ce1c0be40276e6027ddde82",
+  "docs/MCP.md": "710ef2d0c20a9a0381b9e7255e214f28282a2ff10f8efe8930aac569686ea753",
+  "docs/MODEL-AND-CONTEXT.md": "e5202b0d4f776a0924963c800258e6abf080da96dcc43579b981c01424b9596c",
+  "docs/ROADMAP.md": "938eb8e9728e22b9f01a75437b63fc03aed2f339a4586f26ee5681fe6a5fd998",
+  "docs/UPGRADE-1.10.0.md": "cb1f282f083ea791b4b6ff38bdeb8ee14c8993176c52a4967c3d54b32337c346",
+  "docs/UPGRADE-1.11.0.md": "d15f205c7d777bc0598ab10798d1458f0dee5fb35417560043d236754d5359ed",
+  "docs/UPGRADE-1.12.0.md": "cb7b6e267b9a6b3574d634085f510729b7f2b1d2997bd47d88b1fbdf8caf03e5",
+  "docs/UPGRADE-1.4.0.md": "34c122a1330597e47190750486d52155e79cdaef1aafc1551dea96d5e7f66077",
+  "docs/UPGRADE-1.4.1.md": "6872b888fde768d6ba5104a2b1f73ab731a59bd7b3eb00b87e722d8c9bc834d8",
+  "docs/UPGRADE-1.4.2.md": "f84effdf91d0ce551e3571be44b5475d90ad82a925e6501e562409e36fd04c2c",
+  "docs/UPGRADE-1.5.0.md": "1b5f20011367f902c5657d852e5eddb09fe372e32969faa459913c667f77d119",
+  "docs/UPGRADE-1.6.0.md": "6e42d4f6b91c27a24637cd30301bba0588c54d29f1e38818d6310872cbe50431",
+  "docs/UPGRADE-1.7.0.md": "323082749462bf07d6d3b3d21c98e225fa093b8d9ccaa4530e73a6f72b65bc52",
+  "docs/UPGRADE-1.8.0.md": "f1896353bd55e8000db703f9f243b619757837bef27682fd98caf6e0d993d782",
+  "docs/UPGRADE-1.9.0.md": "55e7fde3f5e31ae176e4fd9665c12b666e427b89a638ef70a32b7daafc505990",
+  "evals/README.md": "a45d952046aeeeedde53db6c1b8ba2cd146d2f5450f4ef902964f27028957576",
+  "evals/agentctl_check.py": "c0ea6a6f171a07b8289b83fe6f3b17b303e56c61f8ffff4b3ba6d60300801e7b",
+  "evals/cloud_mock_check.py": "4a094545440822d053cd450ace166d71e2c42e38a88274889b140b35e9e76d00",
+  "evals/kit_upgrade_check.py": "a129e0d0e1c6ee86bc0749777d60cca9eaf4627f8db52e22d7d6dba29dcfdaaa",
+  "evals/migrations/baseline-1.11.0.json": "325763c7e48477a8336ab37d36a282f6a363a4cd5407a20a2011a8c3d0e42adb",
+  "evals/migrations/baseline-1.4.2.json": "441d5afb51b7d335be508adde03d95e68657c67fc04f95643a87698241e8c5ab",
+  "evals/migrations/baseline-1.5.0.json": "3167d8cd7ba7eca115b84a21e79a45be50fe61e87a6aa6c05bfc17497e1ce593",
+  "evals/milestone_check.py": "87c2b43807600d7b2398f670539842939304e496636ac58801e27d61d2e6ad42",
+  "evals/requirements.txt": "b4603b9468ade4d639d2c6f73b89d50e1fa5d227c73ab15be0382cca478513e6",
+  "evals/runtime_contracts.py": "659086659d78cc12829516c82ce2834734511e103cb625c6da69aeb7a2d9031c",
+  "evals/structural_check.py": "ed610e5c495ed7fa22edc29363a916ecc6f25dc43df533e6c69e5cb82caedfd7",
+  "hooks/agent_guard.py": "309b8ec08d9da61eb09433a24aaaaee394aad230709383567545ad8ca68b5f38",
+  "hooks/cloud_infer.py": "a6cdbed4f967c62eb88fae08e4c8e0283958be217a99600bd901184542b8cae1",
+  "hooks/roadmap_guard.py": "23500302a96e4eb3d0863903b436f19ce1348644b2f03b77f72bc4f4c073cf0d",
+  "hooks/stop_guard.py": "9ec005df61ef915e6d857414e1fa04c70436b10003d6098fbe3d0287c630c061",
+  "playbooks/README.md": "d3317766ede63872262f18796d0435b123985138d5d7a3c7b5d425312428009a",
+  "playbooks/audit-review.md": "3ab205fcc5aa686f9da567d54d13a39494269e88244911b6a8aadeaaa6674c1d",
+  "playbooks/bug-fix.md": "f7f407ecefb93ad848fa458424a8ff4fb219027596c1ab1487e130ee68bfbf54",
+  "playbooks/feature-development.md": "9a14b78e5cbed5a6d5b082f6af9c1fa130ba9a075be97a83d784c43a36bf5fc3",
+  "playbooks/milestone-run.md": "b1d84a2e185fa9e8d4f5b7a2264ba4fce7c4ceab2ad89ee2de0dbb3aec1e2b42",
+  "playbooks/refactor-review.md": "131d54ed9b361d8452f05212ef00c83f9b60821d9c07cb3d42aaa83c2761a07f",
+  "rules/00-core.md": "c01d4c12b371e96d182287285642705a261690b2c68d7ee70637ed477e55d227",
+  "rules/110-documentation.md": "5e4e6bae4ded839ebf5c1ebbcd3084fd351662421df3ee832b13ecc5a1c1879a",
+  "rules/120-dependencies.md": "de5fa53651855e78485cae13584e081df92d3243f790d084fd81ba15f78124a7",
+  "rules/140-testing.md": "6350ff581fb467569bff91b54ad744b5eba4cd7003d2c4a93a38c8695521e55c",
+  "rules/170-ui-ux.md": "e1c9b47ced71a3b3f4915448999395f0e69d52262e50605f62c2382bfdfad744",
+  "rules/18-task-sizing-and-delegation.md": "1e25cfbaf204dab25236d7bac075d81fe098e5214f8cc298655818dd934b7308",
+  "rules/180-api.md": "7ac324f5e3b91babd1be1aa2f2c6fe3a1c2abde468a82c88486c50586af60035",
+  "rules/190-data.md": "4c1f08b7d608bf9ae462fb3ee4ad6c20a517364b6439cdfdc435fa82152e4fe9",
+  "rules/230-generated-code.md": "92fc1eda427ba83296e98c8f5e22f5af2ba98494766918ffa9b4848287918ba8",
+  "rules/30-stage-boundaries.md": "51aeec7f69371180309c835247e5cedb6797b748beee416972e178019b53cdc9",
+  "skills/audit-protocol/SKILL.md": "4c5408d550f43098eb6e2dbf03b5d7cc05ef64dc718267e6f9b52a4643bf0694",
+  "skills/context-engineering/SKILL.md": "6bc63923e8fc56f8c9380a1bd8df1e0183129b84a0cddb425cb532536f985762",
+  "skills/cost-control/SKILL.md": "d0228415a1a90f6ce4891c7eb4bb4de273c3a46c865c22450904918c347b169c",
+  "skills/handoff-protocol/SKILL.md": "83976bfe2db0928773f80ad5bd60eec70c3150eca7eca96b6eedc53b18f5fd13",
+  "skills/implementation-protocol/SKILL.md": "722c1f023605b325dbf1090df41d121f9f33b8194caef83a99ca9e68ec5332a1",
+  "skills/mcp-evaluation/SKILL.md": "f576c9e315c2659feacffef9a708f70c4dfe50524cb1151ee30b751499572c6e",
+  "skills/milestone-planning/SKILL.md": "cf9d298ce0239db63a59851185b847cf546de939581da9f316a28be5d44f4fd9",
+  "skills/planning-protocol/SKILL.md": "3285411581196c934a8af80c13ed7a2d384eb66250d35c65ccda8f2a60f294fa",
+  "skills/prompt-engineering/SKILL.md": "53b06b46f86454fa1e8ee9a0cbe70e6712e226348d178415078cf461dda0bfb5",
+  "skills/research-protocol/SKILL.md": "43d8f651938552e852555408c6e7ca761bc000d74ee25092a8b564baadfb9adf",
+  "skills/roadmap-protocol/SKILL.md": "8474e4d76408092b9ab5c4efb6130c2bea54a5d0e84c24cc3c5858edfa9cf9e7",
+  "skills/session-handoff/SKILL.md": "7de7a21a80b081a7a6084e807ca73fb33832033dbff5dd0694b2674ef1e59af0",
+  "skills/skill-authoring/SKILL.md": "12bbe8099bdbd556efb81192b560ef19dd85b0ef5b11ad1fbebbb11880a3b5f9",
+  "skills/verification-protocol/SKILL.md": "25d37cc1e940a671a826590adb70d7a98ff32f459caf3399e1ccd96e660d9bbc",
+  "tools/agentctl.py": "94e57e7d407aa3d93ad71d9ef1970b5627946b87657592ed6abd471ffe744d76",
+  "tools/kit_upgrade.py": "deb88583470b968ac8b99205703f46226e33ff6524aece9d9cae9b774890cee4",
+  "tools/roadmap_check.py": "0a99b3c66d8b8b72ef3add991b1438ed546eff43871e009ad485a491a3305b2a",
+  "watchdog/README.md": "36f3700c4c5d53ab67a0dfe43f6d5e5d48bbcce58bec99e0a2876224c7fb472a"
+ },
+ "kit_version": "1.12.0",
+ "settings_kit": {
+  "agent": "orchestrator",
+  "env": {
+   "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0",
+   "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "8",
+   "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2",
+   "MAX_MCP_OUTPUT_TOKENS": "12000"
+  },
+  "hooks": {
+   "PreToolUse": [
+    {
+     "hooks": [
+      {
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"
+       ],
+       "command": "py",
+       "onFailure": "block",
+       "timeout": 5,
+       "type": "command"
+      }
+     ],
+     "matcher": "Agent"
+    },
+    {
+     "hooks": [
+      {
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/roadmap_guard.py"
+       ],
+       "command": "py",
+       "timeout": 5,
+       "type": "command"
+      }
+     ],
+     "matcher": "Write|Edit|Bash|Read|Grep|Glob"
+    }
+   ],
+   "SessionEnd": [
+    {
+     "hooks": [
+      {
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/agent_guard.py"
+       ],
+       "command": "py",
+       "timeout": 5,
+       "type": "command"
+      }
+     ]
+    }
+   ],
+   "Stop": [
+    {
+     "hooks": [
+      {
+       "args": [
+        "-3",
+        "${CLAUDE_PROJECT_DIR}/.claude/hooks/stop_guard.py"
+       ],
+       "command": "py",
+       "timeout": 5,
+       "type": "command"
+      }
+     ]
+    }
+   ],
+   "SubagentStop": [
+    {
+     "hooks": [
+      {
+       "continueOnBlock": false,
+       "model": "claude-haiku-5-5",
+       "prompt": "You are a conservative completion-contract watchdog.\nInspect this subagent completion event only for clear process violations.\n\nIf `stop_hook_active` is true, do not repeat a previously satisfied correction unless new evidence shows a violation.\n\nCheck:\n- The agent stayed within its stage role and capability boundary.\n- A leaf worker did not claim to delegate.\n- Research did not implement.\n- Planning did not implement.\n- Audit/diagnosis did not modify the target and reported concrete evidence.\n- Testing did not modify implementation source or tests and returned a real check status.\n- The result does not claim completion without the verification evidence its role requires.\n- The handoff is compact and contains the evidence/metadata needed by the caller.\n\nThis hook is a semantic completion review, not independent execution of tests. Independent testing remains the responsibility of `testing-lead`.\nAllow valid technical choices even when you would choose differently.\nIf valid, return {\"ok\":true}.\nIf invalid, return {\"ok\":false,\"reason\":\"one concise corrective instruction\"}.\n\nHook input:\n$ARGUMENTS",
+       "timeout": 15,
+       "type": "prompt"
+      }
+     ],
+     "matcher": "audit-lead|audit-worker|research-lead|planning-lead|implementation-lead|testing-lead|micro-reader|research-worker|plan-worker|implementation-worker|test-runner"
+    }
+   ]
+  },
+  "model": "claude-sonnet-5-5",
+  "permissions": {
+   "allow": [
+    "Bash(py -3 *roadmap_check.py *)",
+    "Bash(py -3 *agentctl.py *)"
+   ],
+   "deny": [
+    "Agent(Explore)",
+    "Agent(Plan)",
+    "Agent(general-purpose)",
+    "Edit(.claude/cloud.json)",
+    "Write(.claude/cloud.json)"
+   ]
+  }
+ }
+}

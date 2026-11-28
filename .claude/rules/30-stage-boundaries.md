@@ -1,18 +1,29 @@
-# Stage boundaries
+# Stage boundaries, audit, and verification
 
-The main orchestrator is an agent-only control plane. It may dispatch approved agents, receive their results,
-route bounded rework through agents, and synthesize the final response. It has no file, search, shell, web, MCP,
-editing, or testing tools and must not access repository contents directly. All substantive work occurs in agents.
+The orchestrator is an agent-only control plane with no file, search, shell, web, MCP, edit, or test tools.
 
-Research lead: establish evidence and constraints; do not implement. Planning lead: choose one actionable
-technical approach; do not implement. Implementation lead: implement the approved plan; do not declare final
-success. Testing lead: independently verify the actual result; do not silently fix implementation defects.
-Audit lead: investigate and report evidence-backed findings or root causes; never modify the audited target or
-silently enter implementation.
+- Research lead: establish evidence; do not implement. Planning lead: choose one approach; do not implement.
+  Implementation lead: implement the approved plan; do not declare final success. Testing lead: independently
+  verify; do not silently fix defects. Audit lead: report evidence-backed findings; never modify the target.
+  `roadmap-writer`: leaf writing only root ROADMAP.md; sent by `planning-lead` (add/plan Mn) and the orchestrator
+  (mark Mn) only.
+- Leads work directly by default. Leaf workers (which never delegate) are optional and used only for isolation or
+  parallelism. Handoffs are compact state packets (`handoff-protocol` skill).
 
-Category leads may delegate to specialists when workload is large. Specialists are leaf workers and do not
-create new delegation layers.
+## Audit and diagnosis
 
-A narrow file-analysis task belongs to a narrow worker even when a stage lead could technically perform it
-itself. Stage leads may read only what is necessary to manage their stage or execute the stage-specific work. The
-main orchestrator must never perform any of those direct actions.
+`AUDIT` and `DIAGNOSE` are report-only intents, not unfinished implementation. Never end by modifying the target,
+even when a defect is found; `audit-lead` and `audit-worker` have no write access (`audit-worker` no shell). If
+evidence needs a mutating or privileged command, stop and report the missing capability.
+
+- Audit: what is wrong, risky, inconsistent, or unproven in a scoped system. Diagnosis: why a behavior occurs; give
+  root cause, evidence, confidence, scope, and missing evidence. A fix may be recommended, not made.
+- Report only findings that survived a false-positive check, deduplicated by root cause, with exact
+  file/line/function evidence. Scanner alerts, smells, and speculation are not findings.
+- Separate severity from confidence. State coverage gaps: "no findings" means none established in the reviewed
+  scope. Procedure: `audit-protocol` skill.
+
+## Verification
+
+PASS requires evidence from the actual artifact and checks; skipped or insufficient checks mean INCONCLUSIVE. On
+FAIL, implementation fixes and testing re-verifies. An assumption or a successful tool call is not correctness.

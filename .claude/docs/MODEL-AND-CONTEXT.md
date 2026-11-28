@@ -7,8 +7,25 @@ tier is permitted. Do not use an alias that may silently move to a different rel
 model for difficult tasks. If either pinned ID is unavailable in the installed Claude Code runtime, stop and report
 the configuration blocker rather than substituting a different model.
 
-`claude-sonnet-5-5` is used for the main orchestrator, stage leads, and implementation worker.
-`claude-haiku-5-5` is used for bounded workers and the semantic watchdog hooks.
+Per-agent assignment (model / effort), asserted by `evals/structural_check.py`:
+
+| Agent | Model | Effort |
+|---|---|---|
+| orchestrator | sonnet-5-5 | medium |
+| research-lead | haiku-5-5 | high |
+| planning-lead | sonnet-5-5 | medium |
+| implementation-lead | sonnet-5-5 | high |
+| testing-lead | haiku-5-5 | high |
+| audit-lead | sonnet-5-5 | medium |
+| micro-reader | haiku-5-5 | low |
+| research-worker | haiku-5-5 | medium |
+| plan-worker | sonnet-5-5 | low |
+| implementation-worker | haiku-5-5 | high |
+| test-runner | haiku-5-5 | medium |
+| audit-worker | sonnet-5-5 | medium |
+| roadmap-writer | haiku-5-5 | low |
+
+The semantic watchdog hooks use `claude-haiku-5-5`.
 
 ## Main-session boundary
 

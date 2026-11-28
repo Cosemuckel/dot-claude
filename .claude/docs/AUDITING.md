@@ -51,3 +51,6 @@ affected locations.
 **Stop at evidence sufficiency.** Once the requested scope is covered and remaining work would mainly generate
 duplicate or speculative findings, stop. Audit quality is not proportional to the number of pages inspected or
 findings produced.
+
+**Remediation is separate.** Audits stay report-only. Findings too large for an inline fix can be turned into new
+fix/perf Milestones in the project-root `ROADMAP.md` (`playbooks/milestone-run.md`) by a later, separate task.

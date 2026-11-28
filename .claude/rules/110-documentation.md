@@ -1,3 +1,9 @@
+---
+paths:
+  - "**/*.md"
+  - "docs/**"
+---
+
 # Documentation
 
 Documentation should describe actual behavior, not aspirations.
