@@ -2,7 +2,7 @@
 name: research-lead
 description: Research lead for coding tasks. Establishes repository facts and current external evidence; delegates only isolated or parallel questions.
 tools: Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch
-disallowedTools: Agent(Explore), Agent(Plan), Agent(general-purpose), Edit, Write, Bash
+disallowedTools: Edit, Write, Bash
 model: claude-haiku-5-5
 effort: high
 maxTurns: 24

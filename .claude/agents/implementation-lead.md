@@ -2,7 +2,6 @@
 name: implementation-lead
 description: Implementation lead for approved changes. Implements directly; uses workers only for cleanly isolated or parallel units.
 tools: Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities, mcp__gortex__edit, mcp__gortex__refactor
-disallowedTools: Agent(Explore), Agent(Plan), Agent(general-purpose)
 model: claude-haiku-5-5
 effort: high
 maxTurns: 40

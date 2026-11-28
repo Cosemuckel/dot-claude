@@ -2,7 +2,7 @@
 name: audit-lead
 description: Investigation lead for report-only audits and diagnosis. Builds scoped evidence, validates findings, never modifies the target.
 tools: Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities
-disallowedTools: Agent(Explore), Agent(Plan), Agent(general-purpose), Edit, Write, Bash
+disallowedTools: Edit, Write, Bash
 model: claude-sonnet-5-5
 effort: medium
 maxTurns: 28

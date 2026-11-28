@@ -2,7 +2,7 @@
 name: testing-lead
 description: Independent testing lead. Verifies implemented work with focused checks; never edits implementation source or tests.
 tools: Read, Grep, Glob, Bash, Agent(test-runner, micro-reader)
-disallowedTools: Edit, Write, Agent(Explore), Agent(Plan), Agent(general-purpose)
+disallowedTools: Edit, Write
 model: claude-haiku-5-5
 effort: high
 maxTurns: 28
