@@ -9,9 +9,9 @@
     },
     "roadmap": {
       "command": "py",
-      "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/mcp/roadmap_mcp/mcp/server.py"],
+      "args": ["-3", ".claude/mcp/roadmap_mcp/mcp/server.py"],
       "env": {
-        "ROADMAP_MCP_DB": "${CLAUDE_PROJECT_DIR}/roadmap.db"
+        "ROADMAP_MCP_DB": "roadmap.db"
       }
     }
   }

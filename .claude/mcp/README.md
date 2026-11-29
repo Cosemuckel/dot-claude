@@ -6,7 +6,7 @@
 milestones, work packages (WPs), dependencies, and caveats in SQLite. It replaces the old root `ROADMAP.md` edits and
 the `roadmap-writer` agent. Only `mcp/` and `docs/` are vendored; the store, bytecode, and any upstream `.git` are not.
 
-- Server: `roadmap_mcp/mcp/server.py`, registered as server `roadmap` in `.mcp.json` (and `.claude/.mcp.json`).
+- Server: `roadmap_mcp/mcp/server.py`, registered as server `roadmap` in the project-root `.mcp.json` (merged by `kit_upgrade`; `.claude/.mcp.json` is retired since 1.13.1).
 - Tools: `mcp__roadmap__roadmap_poll`, `_query`, `_add`, `_plan`, `_status`, `_caveat`.
 - Store: `roadmap.db` at the project root, set by `ROADMAP_MCP_DB` in the registration. It is gitignored together with
   its `-wal` and `-shm` files. Keep it on a local disk.

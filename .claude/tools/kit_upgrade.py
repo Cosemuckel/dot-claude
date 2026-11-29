@@ -132,6 +132,15 @@ def parse_version(text):
     return tuple(int(p) for p in text.strip().split("."))
 
 
+# Claude Code reads only the project-root .mcp.json, so the kit merges the roadmap registration there (never into
+# .claude/). Plan and journal keys prefixed with ROOT_PREFIX address a project-root file, others are relative to .claude.
+ROOT_MCP = ".mcp.json"
+ROOT_PREFIX = "project:"
+ROOT_FILES = (ROOT_MCP,)
+ROADMAP_MCP_ENTRY = {"command": "py", "args": ["-3", ".claude/mcp/roadmap_mcp/mcp/server.py"],
+                     "env": {"ROADMAP_MCP_DB": "roadmap.db"}}
+
+
 def load_json(path, what):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -287,6 +296,37 @@ def _bounded(items):
     return {"count": len(items), "files": items[:LIST_LIMIT]}
 
 
+def plan_root_mcp(project):
+    """Merge the canonical roadmap registration into the project-root .mcp.json.
+
+    Returns (action, bytes, patch) with action add | replace | keep | conflict. A user-customized roadmap entry is
+    never overwritten: the live file stays, and the canonical form is reported as a conflict patch.
+    """
+    path = project / ROOT_MCP
+    if is_link(path):
+        raise UpgradeError(f"{path} is a link; refusing to read or write it; nothing was changed")
+    if path.is_dir():
+        raise UpgradeError(f"{path} is a directory; nothing was changed")
+    if not path.is_file():
+        doc = {"mcpServers": {"roadmap": ROADMAP_MCP_ENTRY}}
+        return "add", (json.dumps(doc, indent=2) + "\n").encode("utf-8"), None
+    doc = load_json(path, "project .mcp.json")
+    servers = doc.get("mcpServers", {}) if isinstance(doc, dict) else None
+    if not isinstance(servers, dict):
+        raise UpgradeError(f"{path} must be a JSON object with an mcpServers object; nothing was changed")
+    live = servers.get("roadmap")
+    if live == ROADMAP_MCP_ENTRY:
+        return "keep", None, None
+    if live is None:
+        doc["mcpServers"] = {**servers, "roadmap": ROADMAP_MCP_ENTRY}
+        return "replace", (json.dumps(doc, indent=2) + "\n").encode("utf-8"), None
+    diff = difflib.unified_diff(
+        (json.dumps(live, indent=2, sort_keys=True) + "\n").splitlines(keepends=True),
+        (json.dumps(ROADMAP_MCP_ENTRY, indent=2, sort_keys=True) + "\n").splitlines(keepends=True),
+        fromfile=f"live/{ROOT_MCP} mcpServers.roadmap", tofile=f"kit/{ROOT_MCP} mcpServers.roadmap")
+    return "conflict", None, "".join(diff)
+
+
 def build_plan(project, source):
     claude = project / ".claude"
     if source.resolve() == claude.resolve():
@@ -407,6 +447,13 @@ def build_plan(project, source):
                 settings["action"] = "merge"
                 settings_bytes = (json.dumps(merged, indent=2) + "\n").encode("utf-8")
 
+    root_action, root_bytes, root_patch = plan_root_mcp(project)
+    if root_action == "conflict":
+        actions["conflict"].append(ROOT_MCP)
+        patches[f"{CONFLICT_DIR}/{ROOT_MCP}.patch"] = root_patch.encode("utf-8")
+    elif root_action != "keep":
+        actions[root_action].append(ROOT_MCP)
+
     new_files = {}
     for rel in kit_files:
         if rel in actions["conflict"] or rel in unsafe:
@@ -422,6 +469,8 @@ def build_plan(project, source):
     writes = [(rel, contents[rel]) for rel in sorted(contents)]
     if settings_bytes is not None:
         writes.append(("settings.json", settings_bytes))
+    if root_bytes is not None:
+        writes.append((ROOT_PREFIX + ROOT_MCP, root_bytes))
     for rel, data in sorted(patches.items()):
         if not guard(rel):
             continue
@@ -505,8 +554,8 @@ def snapshot(root):
 
 
 class Transaction:
-    def __init__(self, claude, backup_dir):
-        self.claude, self.backup_dir = claude, backup_dir
+    def __init__(self, claude, backup_dir, project):
+        self.claude, self.backup_dir, self.project = claude, backup_dir, project
         self.journal, self.created_dirs = [], []
 
     def _flush_journal(self):
@@ -526,9 +575,21 @@ class Transaction:
         if reason:
             raise UpgradeError(f"refusing unsafe path: {reason}")
 
-    def write(self, rel, data):
+    def _locate(self, rel):
+        """(base, plain_rel, backup_rel) for a `.claude` key or a project-root file key (ROOT_PREFIX)."""
+        if rel.startswith(ROOT_PREFIX):
+            name = rel[len(ROOT_PREFIX):]
+            if name not in ROOT_FILES:
+                raise UpgradeError(f"refusing unknown project-root file {name!r}")
+            if is_link(self.project / name):
+                raise UpgradeError(f"{self.project / name} is a link; refusing to write it")
+            return self.project, name, Path("project") / name
         self._check(rel)
-        path = self.claude / rel
+        return self.claude, rel, Path(".claude") / rel
+
+    def write(self, rel, data):
+        base, plain, _ = self._locate(rel)
+        path = base / plain
         self.journal.append({"op": "replace" if path.is_file() else "create", "path": rel})
         self._flush_journal()
         self._ensure_dir(path.parent)
@@ -561,9 +622,9 @@ class Transaction:
         an op whose effect never happened (e.g. unlink blocked by an open handle) finds the pre-op content in place
         and is a no-op."""
         for entry in reversed(self.journal):
-            self._check(entry["path"])
-            path = self.claude / entry["path"]
-            backup = self.backup_dir / ".claude" / entry["path"]
+            base, plain, backup_rel = self._locate(entry["path"])
+            path = base / plain
+            backup = self.backup_dir / backup_rel
             if entry["op"] in ("replace", "delete"):
                 original = backup.read_bytes()
                 if path.is_file() and path.read_bytes() == original:
@@ -597,6 +658,10 @@ def make_backup(project, claude):
                 (backup / ".claude" / rel).mkdir()
             elif kind == "file":
                 shutil.copy2(path, backup / ".claude" / rel)
+    root_file = project / ROOT_MCP
+    if root_file.is_file() and not is_link(root_file):  # the root file is journaled like the .claude files
+        (backup / "project").mkdir()
+        shutil.copy2(root_file, backup / "project" / ROOT_MCP)
     return backup
 
 
@@ -605,7 +670,7 @@ def apply_plan(project, plan):
     before = snapshot(claude) if claude.exists() else ({}, set())
     backup = make_backup(project, claude)
     print(f"backup: {backup}")
-    txn = Transaction(claude, backup)
+    txn = Transaction(claude, backup, project)
     try:
         for rel in plan["deletes"]:
             txn.delete(rel)

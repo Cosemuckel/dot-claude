@@ -26,7 +26,7 @@ Needs Node.js 20+. The shipped frontmatter is:
          args: ["-y", "@playwright/mcp@1", "--headless", "--isolated", "--idle-timeout=300000"]
    ```
 
-2. Do not also declare it in the project `.mcp.json`; the project file currently holds only gortex.
+2. Do not also declare it in the project `.mcp.json`; the project file currently holds only gortex and roadmap.
 3. Check with `/agents` and `/mcp` (a server may show only while its owning subagent is active).
 
 The `@playwright/mcp@1` major line is pinned deliberately; upgrade it on purpose (the contract checks the pin). Browser interactions can mutate
@@ -40,7 +40,7 @@ embeds no floating Git dependency; add it only when it beats native search/LSP f
 
 ## Gortex (code-intelligence graph)
 
-Project `.mcp.json` runs `gortex mcp` with `GORTEX_TOOLS=facade-v1`; the server talks to a shared daemon.
+Project `.mcp.json` runs `gortex mcp` with `GORTEX_TOOLS=facade-v1`; the server talks to a shared daemon. The `roadmap` server is registered in the same file (see `mcp/README.md`).
 
 1. Start the daemon: `gortex daemon start --detach`
 2. Track the repo: `gortex track <repo-path>`

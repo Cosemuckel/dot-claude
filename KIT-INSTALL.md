@@ -37,5 +37,5 @@ Durable rules for installing this kit into other repos and for keeping this repo
 
 ## Commit rule in using repos
 
-- Commit only `.claude/` (plus root files the kit writes, if any). Other uncommitted work stays uncommitted.
+- Commit only `.claude/` plus the project-root `.mcp.json` the kit merges (when it changed). Other uncommitted work stays uncommitted.
 - Use explicit pathspecs; never `git add -A` in a repo with unrelated work.

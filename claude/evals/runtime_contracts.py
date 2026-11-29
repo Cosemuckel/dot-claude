@@ -375,8 +375,8 @@ def check_mcp_and_docs() -> None:
     for stem in removed_rules:
         if (RULES / f"{stem}.md").exists():
             errors.append(f"rules/{stem}.md was retired in 1.9.0 but is still shipped")
-    if (ROOT / "VERSION").read_text(encoding="utf-8").strip() != "1.13.0":
-        errors.append("VERSION is not 1.13.0")
+    if (ROOT / "VERSION").read_text(encoding="utf-8").strip() != "1.13.1":
+        errors.append("VERSION is not 1.13.1")
     handoff = ROOT / "skills" / "session-handoff" / "SKILL.md"
     if not handoff.is_file():
         errors.append("skills/session-handoff/SKILL.md is missing")

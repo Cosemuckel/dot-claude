@@ -104,7 +104,7 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "UPGRADE-1.12.0.md", ROOT / "docs" / "UPGRADE-1.13.0.md", ROOT / "docs" / "CLOUD.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "UPGRADE-1.12.0.md", ROOT / "docs" / "UPGRADE-1.13.0.md", ROOT / "docs" / "UPGRADE-1.13.1.md", ROOT / "docs" / "CLOUD.md",
             ROOT / "hooks" / "cloud_infer.py", ROOT / "evals" / "cloud_mock_check.py",
             ROOT / "tools" / "agentctl.py", ROOT / "evals" / "agentctl_check.py",
             ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
@@ -154,8 +154,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.13.0":
-    fail(f"expected package version 1.13.0, got {version!r}")
+if version != "1.13.1":
+    fail(f"expected package version 1.13.1, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -273,11 +273,24 @@ if "roadmap-writer" in str(next((e.get("matcher") for e in hooks.get("SubagentSt
     fail("SubagentStop matcher must not include roadmap-writer")
 if "mcp__roadmap__*" not in settings.get("permissions", {}).get("allow", []):
     fail("settings must allow mcp__roadmap__* (roadmap MCP tools)")
-# A tree without a root .mcp.json (cloud fixtures, package source) has no roadmap registration to check.
+# Claude Code reads only the project-root .mcp.json; kit_upgrade merges the canonical roadmap entry there (1.13.1).
+# The package source (claude/, no ledger) has no installed project file of its own, so only an installed tree must have it.
+ROADMAP_MCP_ENTRY = {"command": "py", "args": ["-3", ".claude/mcp/roadmap_mcp/mcp/server.py"],
+                     "env": {"ROADMAP_MCP_DB": "roadmap.db"}}
 mcp_json = PROJECT / ".mcp.json"
-roadmap_server = json.loads(mcp_json.read_text(encoding="utf-8")).get("mcpServers", {}).get("roadmap", {}) if mcp_json.is_file() else None
-if roadmap_server is not None and "mcp/roadmap_mcp/mcp/server.py" not in " ".join(roadmap_server.get("args", [])).replace("\\", "/"):
-    fail("root .mcp.json must register the roadmap MCP server under .claude/mcp/roadmap_mcp/mcp/server.py")
+if (ROOT / ".mcp.json").exists():
+    fail("claude/.mcp.json is retired in 1.13.1; the roadmap registration lives in the project-root .mcp.json")
+if not mcp_json.is_file():
+    if not (ROOT.name == "claude" and not (ROOT / ".kit-state.json").exists()):
+        fail("project-root .mcp.json is missing; run `py -3 .claude/tools/kit_upgrade.py --apply` from the project root to register the roadmap MCP server")
+else:
+    try:
+        servers = json.loads(mcp_json.read_text(encoding="utf-8")).get("mcpServers", {})
+    except (OSError, ValueError, AttributeError) as exc:
+        fail(f"project-root .mcp.json is not a readable JSON object with mcpServers: {exc}")
+        servers = {}
+    if servers.get("roadmap") != ROADMAP_MCP_ENTRY:
+        fail("project-root .mcp.json must register the canonical roadmap entry (kit_upgrade --apply merges it; a customized entry is reported as a conflict patch)")
 
 session_end = hooks.get("SessionEnd", [])
 if not any(any(h.get("type") == "command" and "agent_guard.py" in hook_ref(h) for h in e.get("hooks", [])) for e in session_end):

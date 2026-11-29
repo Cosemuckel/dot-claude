@@ -66,7 +66,7 @@ Open decision: whether to set `PRAGMA synchronous = NORMAL` for writes to cut th
 
 The code in `mcp/` needs only Python 3 and its standard library, and no path inside `mcp/` refers to `.claude`. Moving the server takes one registration entry and, optionally, two environment variables.
 
-Registration: edit the `roadmap` entry in `.claude/.mcp.json`. Its `command` and `args` launch the server; `env` is optional.
+Registration: the `roadmap` entry in the project-root `.mcp.json` (Claude Code reads only that file). The canonical entry is `{"command": "py", "args": ["-3", ".claude/mcp/roadmap_mcp/mcp/server.py"], "env": {"ROADMAP_MCP_DB": "roadmap.db"}}`; paths are relative to the project root, which is where Claude Code starts the server. `kit_upgrade` merges this entry and never overwrites a customized one. Portability: `py -3` is the Windows launcher; on macOS/Linux use the Python 3 executable (`python3`) with the same args.
 
 Project-relative path (the default in this repository):
 

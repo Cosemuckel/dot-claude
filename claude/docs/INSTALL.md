@@ -13,7 +13,7 @@ py -3 <kit>/tools/kit_upgrade.py --apply   # back up outside the project, apply,
 Exit codes: 0 ok, 1 error (rolled back), 2 conflicts. Files you modified are kept and a patch is written to
 `.claude/upgrade-conflicts/`; `settings.json` is merged by key; files the kit does not ship are not
 touched. Start a NEW Claude Code session afterwards (a running session keeps the old configuration). See
-[`UPGRADE-1.6.0.md`](UPGRADE-1.6.0.md). The package does not require a project `.mcp.json`; its bundled MCP definitions
+[`UPGRADE-1.6.0.md`](UPGRADE-1.6.0.md). The kit merges the roadmap registration into the project-root `.mcp.json` (created if missing; other entries kept; a customized `roadmap` entry is reported as a conflict, never overwritten; see [`UPGRADE-1.13.1.md`](UPGRADE-1.13.1.md)). Other MCP definitions
 are inline in the owning agent files.
 
 The project settings select `orchestrator` as the default agent. Start normally:
@@ -94,7 +94,7 @@ target or automatically enter implementation.
 
 ## Roadmap
 
-Since 1.12.0 there is no vault and no `UserPromptSubmit` hook. The only `SessionStart` hook is `hooks/gortex_session_start.ps1` (repo-scoped, non-blocking): it starts the shared gortex daemon if it is down and tracks this repo, and it exits 0 silently when `gortex` is not on PATH. Big requests are recorded in the roadmap MCP store (`roadmap.db` in the project root; see [`mcp/README.md`](mcp/README.md)); it needs Python 3 for the MCP server. The root `ROADMAP.md` is a generated view. An old-format `ROADMAP.md` is migrated with the `roadmap-migration` skill.
+Since 1.12.0 there is no vault and no `UserPromptSubmit` hook. The only `SessionStart` hook is `hooks/gortex_session_start.ps1` (repo-scoped, non-blocking): it starts the shared gortex daemon if it is down and tracks this repo, and it exits 0 silently when `gortex` is not on PATH. Big requests are recorded in the roadmap MCP store (`roadmap.db` in the project root; see [`mcp/README.md`](mcp/README.md)); it needs Python 3 for the MCP server; `kit_upgrade` registers it in the project-root `.mcp.json`. The root `ROADMAP.md` is a generated view. An old-format `ROADMAP.md` is migrated with the `roadmap-migration` skill.
 When upgrading from 1.11.x or earlier with a user-edited `settings.json`, remove the old vault hooks manually (see
 [`UPGRADE-1.12.0.md`](UPGRADE-1.12.0.md)).
 

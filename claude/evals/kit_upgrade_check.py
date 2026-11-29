@@ -127,8 +127,8 @@ def assert_custom_preserved(project, label):
     check(f"{label}: ledger version",
           json.loads((claude / ".kit-state.json").read_text())["kit_version"] == (SRC / "VERSION").read_text().strip())
     ledger = json.loads((claude / ".kit-state.json").read_text())
-    check(f"{label}: ledger records kit 1.13.0 without a vault schema field",
-          ledger["kit_version"] == "1.13.0" and "vault_schema_version" not in ledger
+    check(f"{label}: ledger records kit 1.13.1 without a vault schema field",
+          ledger["kit_version"] == "1.13.1" and "vault_schema_version" not in ledger
           and "docs/UPGRADE-1.13.0.md" in ledger["files"] and "hooks/vault_ctl.py" not in ledger["files"],
           {k: ledger.get(k) for k in ("kit_version", "vault_schema_version")})
 
@@ -505,11 +505,11 @@ def main():
                 check(f"{label}: emptied skills/vault-protocol directory removed, skills/ kept",
                       not (claude / "skills" / "vault-protocol").exists() and (claude / "skills").is_dir())
                 ledger = json.loads((claude / ".kit-state.json").read_text())
-                check(f"{label}: roadmap tooling retired, ledger is 1.13.0 without a vault schema field",
+                check(f"{label}: roadmap tooling retired, ledger is 1.13.1 without a vault schema field",
                       not any((claude / r).exists() for r in ("hooks/roadmap_guard.py", "tools/roadmap_check.py",
                                                               "agents/roadmap-writer.md"))
                       and (claude / "docs" / "UPGRADE-1.13.0.md").is_file()
-                      and "vault_schema_version" not in ledger and ledger["kit_version"] == "1.13.0", str(ledger.get("kit_version")))
+                      and "vault_schema_version" not in ledger and ledger["kit_version"] == "1.13.1", str(ledger.get("kit_version")))
                 check(f"{label}: project-vault/ and ROADMAP.md untouched",
                       tree(p / "project-vault") == vault_state and (p / "ROADMAP.md").read_bytes() == roadmap_bytes)
                 snap = tree(p)
