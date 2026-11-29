@@ -1,75 +1,30 @@
 Claude Orchestration Kit — package manifest
-Package version: 1.12.0
+Package version: 1.13.0
 
 Primary entrypoint: agents/orchestrator.md
 Universal contract: CLAUDE.md
 Topic rules: rules/*.md
 Agents: agents/*.md (orchestrator + stage leads + optional leaf workers)
-Skills: skills/*/SKILL.md
-Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/UPGRADE-1.7.0.md + docs/UPGRADE-1.8.0.md + docs/UPGRADE-1.9.0.md + docs/UPGRADE-1.10.0.md + docs/UPGRADE-1.11.0.md + docs/UPGRADE-1.12.0.md + docs/CLOUD.md + docs/ROADMAP.md + docs/MODEL-AND-CONTEXT.md
-Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/cloud_mock_check.py (cloud_infer mock-server suite) + evals/agentctl_check.py (agentctl suite) + evals/milestone_check.py (roadmap validator/guard suite) + evals/migrations/baseline-*.json (release hashes)
+Skills: skills/*/SKILL.md (session-handoff is orchestrator-internal; see agents/orchestrator.md)
+Release notes: docs/UPGRADE-1.4.0.md + docs/UPGRADE-1.4.1.md + docs/UPGRADE-1.4.2.md + docs/UPGRADE-1.5.0.md + docs/UPGRADE-1.6.0.md + docs/UPGRADE-1.7.0.md + docs/UPGRADE-1.8.0.md + docs/UPGRADE-1.9.0.md + docs/UPGRADE-1.10.0.md + docs/UPGRADE-1.11.0.md + docs/UPGRADE-1.12.0.md + docs/UPGRADE-1.13.0.md + docs/CLOUD.md + docs/MODEL-AND-CONTEXT.md
+Evaluation: evals/README.md + evals/structural_check.py (static) + evals/runtime_contracts.py (deterministic control-plane suite) + evals/kit_upgrade_check.py (installer/upgrader suite) + evals/cloud_mock_check.py (cloud_infer mock-server suite) + evals/agentctl_check.py (agentctl suite) + evals/migrations/baseline-*.json (release hashes)
 Settings: settings.json
-Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic) + hooks/roadmap_guard.py (PreToolUse confinement for roadmap-writer); launched with `py -3`. Since 1.12.0 the only SessionStart hook is hooks/gortex_session_start.ps1 (repo-scoped gortex daemon start and track, run via powershell, timeout 30); no UserPromptSubmit hook
-Settings (1.12.0): the vault SessionStart/UserPromptSubmit hooks and the vault_ctl permission are removed; `Bash(py -3 *roadmap_check.py *)` is allowed; user-edited settings must drop the vault hooks manually (docs/UPGRADE-1.12.0.md).
+Hooks: hooks/agent_guard.py (deterministic Agent graph/budget gate + SessionEnd cleanup) + hooks/stop_guard.py (deterministic fail-open Stop heuristic); launched with `py -3`. Since 1.12.0 the only SessionStart hook is hooks/gortex_session_start.ps1 (repo-scoped gortex daemon start and track, run via powershell, timeout 30); no UserPromptSubmit hook
+Settings (1.12.0): the vault SessionStart/UserPromptSubmit hooks and the vault_ctl permission are removed; `mcp__roadmap__*` (roadmap MCP tools) is allowed; user-edited settings must drop the vault hooks manually (docs/UPGRADE-1.12.0.md).
 Installer/upgrader (1.6.0): tools/kit_upgrade.py (`--check|--apply`; stdlib; backup outside the project, rollback, conflict patches, settings merge).
 Cloud inference (1.7.0; backend of agentctl): hooks/cloud_infer.py (advisory Gemini/Groq calls; stdlib; keys from env only; Haiku stays authoritative; off without a key or with CLAUDE_CLOUD_DISABLE=1); state in .claude/.cloud/ and optional cloud.json are user-owned and never touched by kit_upgrade; see docs/CLOUD.md.
 Cloud jobs (1.8.0): tools/agentctl.py (local-first context reduction: microreader, logs, diff, mcp, packet; never runs commands, never blocks; repo content goes to Gemini/Groq only for jobs listed in cloud.json repo_jobs, default none); allowed by one settings.json permission entry; callable by implementation-lead, implementation-worker, testing-lead, test-runner; see docs/CLOUD.md.
-Roadmap agent (1.12.0): agents/roadmap-writer.md (Haiku leaf, called by planning-lead for add/plan and by the main session for mark; writes only the root ROADMAP.md) + skills/roadmap-protocol/SKILL.md; replaces vault-keeper and skills/vault-protocol.
+Roadmap MCP (1.13.0): mcp/roadmap_mcp (vendored, stdlib only) registered as server `roadmap`; replaces the roadmap-writer agent, its validator, its guard, and the roadmap-protocol skill; see mcp/README.md.
 Linear milestone flow (1.12.0): per WP the lead returns to main, main dispatches testing-lead and marks the WP done; implementation-lead/worker never test or dispatch testers (docs/UPGRADE-1.12.0.md).
-Milestones (1.10.0; roadmap since 1.12.0): skills/milestone-planning/SKILL.md (planning-lead preload: formulate/dissect, WP row format) + playbooks/milestone-run.md + root ROADMAP.md recorded by roadmap-writer ops add|plan Mn|mark Mn (cap 16 per prompt, budget-exempt) + tools/roadmap_check.py (read-only validator, `--ready Mn`); see docs/ROADMAP.md.
+Milestones (1.10.0; roadmap since 1.12.0): playbooks/milestone-run.md (formulate/dissect/wave/mark); the formulate/dissect rules live in agents/planning-lead.md + the roadmap MCP store (roadmap.db; tools roadmap_add/plan/poll/status) with the root ROADMAP.md as a generated view; old-file migration via skills/roadmap-migration/SKILL.md; see mcp/README.md.
 Vault removed (1.12.0): project-vault/, the obsidian branch, vault_ctl, vault_guard, vault-keeper, vault-protocol, docs/VAULT.md, session hooks, Inbox/Overview, and schema/migration machinery are gone; input is manual via the main chat; other plans go in the project's docs/; see docs/UPGRADE-1.12.0.md.
 MCP: Context7 inline in research-lead only; Playwright off by default (docs/MCP.md shows how to enable); optional Serena documented only
 Plugins: none
 
-Roadmap (1.12.0):
-- `ROADMAP.md` lives in the project root: milestone list, hand-written dependency matrix, one block per planned M with an 8-column WP table.
-- `planning-lead` (add, plan Mn) and the main session (mark Mn) dispatch `roadmap-writer` (header `ROADMAP OP: add | plan Mn | mark Mn`); hooks/roadmap_guard.py confines it to ROADMAP.md and the validator.
-- tools/roadmap_check.py validates ids/series, cycles, matrix, WP rules, and M done conditions; `--ready Mn` prints READY/NONE-READY/ALL-DONE.
-
-
-Context diet (1.6.0): general rules are merged into rules/00-core.md; 110-documentation and 120-dependencies are path-scoped; always-loaded context (CLAUDE.md + unscoped rules) is capped at 12,000 chars by structural_check.
-
-Slim kit (1.9.0): always-loaded context (CLAUDE.md + unscoped rules 00-core, 18, 30) is about 7.9 KB, capped at 8,000 bytes (was 12,000 chars). Removed rules: 100-reliability-security, 150-git, 26-investigation-and-audit, 45-playbooks, 28-project-vault (content merged into 00-core, 30-stage-boundaries, orchestrator). Rules 110/120 are path-scoped. New skill: session-handoff. Retired files are deleted by kit_upgrade when unmodified.
-
-Current model policy (1.4.2, unchanged in 1.5.0):
-- Only `claude-sonnet-5-5` and `claude-haiku-5-5` are permitted; all other model IDs and fallback paths are forbidden.
-- The main session, planning/audit/implementation leads, plan-worker, and audit-worker use `claude-sonnet-5-5`.
-- research-lead, testing-lead, implementation-worker, other bounded workers, and semantic watchdog hooks use `claude-haiku-5-5`.
-- If a pinned model ID is unavailable, stop and report the blocker rather than substituting another model.
-- The main orchestrator has only the approved `Agent(...)` tool family; it cannot read files or use other tools.
-
-Model allocation:
-- `claude-sonnet-5-5`: main orchestrator + stage leads + implementation worker.
-- `claude-haiku-5-5`: micro-reader + focused research/planning/audit/verification workers + semantic watchdog hooks.
-- Model IDs are pinned in settings, agent definitions, and the structural/runtime evaluations.
-
-Run the deterministic package checks:
-python .claude/evals/structural_check.py
-python .claude/evals/runtime_contracts.py
-
-Start the main session:
-claude --model claude-sonnet-5-5 --agent orchestrator
-
-Operating philosophy in 1.4.1 (retained historical architecture):
-- lead-first execution: stage leads can perform their own bounded work;
-- leaf agents remain optional sidecars for isolation, parallel independent work, or fresh verification;
-- the runtime graph and descendant budget are enforced by a deterministic PreToolUse hook;
-- task sizing still prevents disproportionate delegation;
-- prompt/rule text prefers model judgment over redundant procedural micromanagement;
-- context management uses `/clear`, `/compact`, `/rewind`, and subagents deliberately;
-- verification remains independent and evidence-based.
-
-Substantive rules:
-- Communication and clarification
-- Code style and design
-- Architecture and decision quality
-- Reliability/security
-- Documentation
-- Dependencies and performance
-- Testing and Git hygiene
-- Environment preferences
-- Naming/refactoring/generated-code guidance
-- Path-scoped UI/UX, API, database, testing, and generated-code rules
+Roadmap (1.13.0):
+- The plan record is the roadmap MCP store (`roadmap.db` at the project root, gitignored); the root `ROADMAP.md` is a generated view (`mcp/roadmap_mcp/mcp/cli.py export-md`).
+- `planning-lead` is the only roadmap writer (`roadmap_add`, `roadmap_plan`, `roadmap_status`; reads `roadmap_poll`, `roadmap_query`); the orchestrator has no roadmap tools and dispatches `planning-lead` for each roadmap operation. No roadmap-writer agent, no ROADMAP OP header, no validator or roadmap guard hook, no milestone-planning skill.
+- `mcp/sync-roadmap-mcp.ps1` re-vendors the server from an upstream checkout; `skills/roadmap-migration/SKILL.md` migrates an old-format ROADMAP.md.
 
 Playbooks:
 .claude/playbooks/ — thin workflow contracts for recurring feature, bug-fix, refactor, audit, and milestone-run work.

@@ -1,12 +1,12 @@
 # Stage boundaries, audit, and verification
 
-The orchestrator is an agent-only control plane with no file, search, shell, web, MCP, edit, or test tools.
+The orchestrator is an agent-only control plane with no file, search, shell, web, MCP, edit, or test tools; its only tool is Agent.
 
 - Research lead: establish evidence; do not implement. Planning lead: choose one approach; do not implement.
   Implementation lead: implement the approved plan; do not declare final success. Testing lead: independently
   verify; do not silently fix defects. Audit lead: report evidence-backed findings; never modify the target.
-  `roadmap-writer`: leaf writing only root ROADMAP.md; sent by `planning-lead` (add/plan Mn) and the orchestrator
-  (mark Mn) only.
+  Roadmap state is written only through the roadmap MCP tools, and only by `planning-lead` (`roadmap_add`,
+  `roadmap_plan`, `roadmap_status`) when the orchestrator dispatches it. Root `ROADMAP.md` is a generated view.
 - Leads work directly by default. Leaf workers (which never delegate) are optional and used only for isolation or
   parallelism. Handoffs are compact state packets (`handoff-protocol` skill).
 

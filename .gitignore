@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .claude/settings.local.json
 claude/settings.local.json
+roadmap.db
+roadmap.db-wal
+roadmap.db-shm

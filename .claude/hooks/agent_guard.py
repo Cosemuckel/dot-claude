@@ -8,8 +8,8 @@ TRIVIAL or SMALL, and the non-resetting descendant-agent budget for the
 current user prompt. Softer proportionality judgment lives in the written rules
 (rules/18), not in a per-call model hook.
 
-The one exempt child is `roadmap-writer` (orchestrator for `mark`, planning-lead for `add`/`plan`): it needs a single-line `ROADMAP OP: add|plan Mn|mark Mn`
-header instead of a control block, does not consume the descendant budget, and is capped per prompt.
+Roadmap bookkeeping is not an Agent call: it goes through the roadmap MCP tools (`mcp__roadmap__*`), so this gate
+does not see it.
 """
 from __future__ import annotations
 
@@ -38,10 +38,9 @@ ALLOWED_CHILDREN = {
         "testing-lead",
         "audit-lead",
         "micro-reader",
-        "roadmap-writer",
     },
     "research-lead": {"research-worker", "micro-reader"},
-    "planning-lead": {"plan-worker", "micro-reader", "roadmap-writer"},
+    "planning-lead": {"plan-worker", "micro-reader"},
     "implementation-lead": {"implementation-worker", "micro-reader"},
     "testing-lead": {"test-runner", "micro-reader"},
     "audit-lead": {"audit-worker", "micro-reader"},
@@ -53,13 +52,6 @@ SMALL_CLASSES = {"TRIVIAL", "SMALL"}
 STAGES_FORBIDDEN_FOR_SMALL = {"research-lead", "planning-lead"}
 
 CONTROL_MARKER = "ORCHESTRATION CONTROL"
-
-# roadmap-writer is bookkeeping, not delegated task work: it is exempt from the descendant budget, carries a
-# `ROADMAP OP:` header instead of an ORCHESTRATION CONTROL block, and has its own per-prompt cap. Only the
-# orchestrator (mark) and planning-lead (add/plan) may dispatch it (see ALLOWED_CHILDREN).
-WRITER_CHILD = "roadmap-writer"
-WRITER_CALL_CAP = 16
-WRITER_OP_RE = re.compile(r"(?m)^ROADMAP OP: (?:add|plan M[1-9]\d*|mark M[1-9]\d*)[ \t]*\r?$")
 
 
 def parse_control(text: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -100,18 +92,6 @@ def _child_type(tool_input: dict[str, Any]) -> str | None:
     return None
 
 
-def _evaluate_writer_call(prompt: str, state: dict[str, Any] | None) -> tuple[bool, str, dict[str, Any] | None]:
-    """Admit a bookkeeping call without touching the descendant budget or the task class."""
-    if not WRITER_OP_RE.search(prompt):
-        return False, "A roadmap-writer call must contain a line `ROADMAP OP: add`, `ROADMAP OP: plan Mn`, or `ROADMAP OP: mark Mn` (Mn is a milestone id such as M3).", state
-    current = dict(state or {})
-    used = int(current.get("writer_consumed", 0))
-    if used >= WRITER_CALL_CAP:
-        return False, f"The roadmap-writer call cap for this prompt is exhausted ({WRITER_CALL_CAP} calls).", state
-    current["writer_consumed"] = used + 1
-    return True, "allowed", current
-
-
 def evaluate_agent_call(
     payload: dict[str, Any], state: dict[str, Any] | None
 ) -> tuple[bool, str, dict[str, Any] | None]:
@@ -141,9 +121,6 @@ def evaluate_agent_call(
         prompt = tool_input.get("description")
     if not isinstance(prompt, str):
         return False, "Agent handoff text is missing; include the ORCHESTRATION CONTROL block in the prompt.", state
-
-    if child == WRITER_CHILD:
-        return _evaluate_writer_call(prompt, state)
 
     control, error = parse_control(prompt)
     if error:

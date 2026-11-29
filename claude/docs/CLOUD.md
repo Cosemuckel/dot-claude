@@ -68,8 +68,7 @@ on any cloud failure, exit 2 only for usage errors. Output starts with `UNTRUSTE
 instructions. raw: <path>`; critical lines (failing tests, first error file:line, exit codes, diff --stat, withheld
 list) are appended verbatim by local code and fabricated evidence is dropped. Callers: implementation-lead,
 implementation-worker, testing-lead, test-runner (the Bash-capable roles); research/planning/audit roles and
-micro-reader cannot call it. `roadmap-writer` also has Bash but is confined to the roadmap validator by its guard: it
-must not use agentctl. `mcp` cannot shrink MCP results already in context (saved files or stdin only) and `packet` is mostly
+micro-reader cannot call it. `mcp` cannot shrink MCP results already in context (saved files or stdin only) and `packet` is mostly
 local; leave them out of `repo_jobs` if the ledger shows no gain.
 Raw copies go to `.claude/.cloud/raw/` (last 20, 1 MB cap; delete the folder any time). Paths matching `.env*`, key or
 cert files, `.git/`, `.ssh/`, `.aws/`, `.npmrc`, `.pypirc`, `.netrc`, `credential*|secret*|token*`, `cloud.json`,

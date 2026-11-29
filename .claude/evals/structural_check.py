@@ -25,8 +25,6 @@ RULES = ROOT / "rules"
 PLAYBOOKS = ROOT / "playbooks"
 HOOK = ROOT / "hooks" / "agent_guard.py"
 STOP_HOOK = ROOT / "hooks" / "stop_guard.py"
-ROADMAP_GUARD = ROOT / "hooks" / "roadmap_guard.py"
-ROADMAP_CHECK = ROOT / "tools" / "roadmap_check.py"
 errors: list[str] = []
 
 EXPECTED_AGENTS = {
@@ -42,7 +40,6 @@ EXPECTED_AGENTS = {
     "implementation-worker": "claude-haiku-5-5",
     "test-runner": "claude-haiku-5-5",
     "audit-worker": "claude-sonnet-5-5",
-    "roadmap-writer": "claude-haiku-5-5",
 }
 EXPECTED_EFFORT = {
     "orchestrator": "medium",
@@ -57,7 +54,6 @@ EXPECTED_EFFORT = {
     "implementation-worker": "high",
     "test-runner": "medium",
     "audit-worker": "medium",
-    "roadmap-writer": "low",
 }
 EXPECTED_SKILLS = {
     "cost-control",
@@ -71,9 +67,8 @@ EXPECTED_SKILLS = {
     "skill-authoring",
     "verification-protocol",
     "audit-protocol",
-    "roadmap-protocol",
     "session-handoff",
-    "milestone-planning",
+    "roadmap-migration",
 }
 # Rules deleted in 1.9.0 (content merged into 00-core, 30-stage-boundaries, orchestrator, former vault protocol).
 DELETED_RULES = ("100-reliability-security.md", "150-git.md", "26-investigation-and-audit.md", "28-project-vault.md",
@@ -109,21 +104,27 @@ def load_frontmatter(path: Path, required: bool = True):
 # Required kit structure. Extra host-project files are permitted.
 required = [ROOT / "CLAUDE.md", ROOT / "MANIFEST.txt", ROOT / "VERSION", ROOT / "settings.json",
             ROOT / "evals" / "requirements.txt", AGENTS, SKILLS, RULES, PLAYBOOKS, TASK_BUDGET_RULE,
-            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "UPGRADE-1.12.0.md", ROOT / "docs" / "CLOUD.md", ROOT / "docs" / "ROADMAP.md",
+            ROOT / "docs" / "UPGRADE-1.4.1.md", ROOT / "docs" / "UPGRADE-1.4.2.md", ROOT / "docs" / "UPGRADE-1.5.0.md", ROOT / "docs" / "UPGRADE-1.6.0.md", ROOT / "docs" / "UPGRADE-1.7.0.md", ROOT / "docs" / "UPGRADE-1.8.0.md", ROOT / "docs" / "UPGRADE-1.9.0.md", ROOT / "docs" / "UPGRADE-1.10.0.md", ROOT / "docs" / "UPGRADE-1.11.0.md", ROOT / "docs" / "UPGRADE-1.12.0.md", ROOT / "docs" / "UPGRADE-1.13.0.md", ROOT / "docs" / "CLOUD.md",
             ROOT / "hooks" / "cloud_infer.py", ROOT / "evals" / "cloud_mock_check.py",
-            ROOT / "tools" / "agentctl.py", ROOT / "evals" / "agentctl_check.py", ROOT / "evals" / "milestone_check.py",
+            ROOT / "tools" / "agentctl.py", ROOT / "evals" / "agentctl_check.py",
             ROOT / "tools" / "kit_upgrade.py", ROOT / "evals" / "kit_upgrade_check.py",
             ROOT / "evals" / "migrations" / "baseline-1.4.2.json", ROOT / "evals" / "migrations" / "baseline-1.5.0.json",
             ROOT / "evals" / "migrations" / "baseline-1.11.0.json",
             ROOT / "rules" / "00-core.md", ROOT / "rules" / "30-stage-boundaries.md",
-            ROOT / "skills" / "session-handoff" / "SKILL.md", ROOT / "skills" / "milestone-planning" / "SKILL.md",
-            ROOT / "playbooks" / "milestone-run.md", HOOK, STOP_HOOK, ROADMAP_GUARD, ROADMAP_CHECK,
-            SKILLS / "roadmap-protocol" / "SKILL.md", AGENTS / "roadmap-writer.md"]
+            ROOT / "skills" / "session-handoff" / "SKILL.md",
+            ROOT / "playbooks" / "milestone-run.md", HOOK, STOP_HOOK,
+            ROOT / "mcp" / "README.md", ROOT / "mcp" / "sync-roadmap-mcp.ps1", ROOT / "mcp" / "roadmap_mcp" / "mcp" / "server.py",
+            SKILLS / "roadmap-migration" / "SKILL.md"]
 # 1.12.0 removed the vault entirely: none of its artifacts may ship.
 for removed in (ROOT / "hooks" / "vault_ctl.py", ROOT / "hooks" / "vault_guard.py", AGENTS / "vault-keeper.md",
                 SKILLS / "vault-protocol", ROOT / "docs" / "VAULT.md"):
     if removed.exists():
         fail(f"{removed.relative_to(PROJECT)} was removed in 1.12.0 and must not ship")
+# 1.13.0 roadmap MCP: the roadmap-writer system and the milestone-planning skill are retired.
+for removed in (AGENTS / "roadmap-writer.md", SKILLS / "milestone-planning", SKILLS / "roadmap-protocol",
+                ROOT / "hooks" / "roadmap_guard.py", ROOT / "tools" / "roadmap_check.py", ROOT / "evals" / "milestone_check.py"):
+    if removed.exists():
+        fail(f"{removed.relative_to(PROJECT)} was retired in 1.13.0 and must not ship")
 for path in required:
     if not path.exists():
         fail(f"missing: {path.relative_to(PROJECT)}")
@@ -141,10 +142,6 @@ if STOP_HOOK.exists() and not STOP_HOOK.is_file():
     fail(".claude/hooks/stop_guard.py must be a file")
 if EXEC_BIT_CHECKED and STOP_HOOK.exists() and not (STOP_HOOK.stat().st_mode & 0o111):
     fail(".claude/hooks/stop_guard.py must be executable")
-if ROADMAP_GUARD.exists() and not ROADMAP_GUARD.is_file():
-    fail(".claude/hooks/roadmap_guard.py must be a file")
-if EXEC_BIT_CHECKED and ROADMAP_GUARD.exists() and not (ROADMAP_GUARD.stat().st_mode & 0o111):
-    fail(".claude/hooks/roadmap_guard.py must be executable")
 
 
 def hook_ref(hook: dict) -> str:
@@ -157,8 +154,8 @@ if len(claude_lines) >= 200:
     fail(f"CLAUDE.md is {len(claude_lines)} lines; must stay under 200")
 
 version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
-if version != "1.12.0":
-    fail(f"expected package version 1.12.0, got {version!r}")
+if version != "1.13.0":
+    fail(f"expected package version 1.13.0, got {version!r}")
 
 # Settings and hook shape.
 try:
@@ -270,19 +267,17 @@ def command_hooks(group_name: str) -> list[dict]:
     return [h for e in hooks.get(group_name, []) if isinstance(e, dict) for h in e.get("hooks", [])
             if isinstance(h, dict) and h.get("type") == "command"]
 
-roadmap_entry = next((e for e in hooks.get("PreToolUse", [])
-                      if any("roadmap_guard.py" in hook_ref(h) for h in e.get("hooks", []) if isinstance(h, dict))), None)
-if not roadmap_entry:
-    fail("PreToolUse must include the roadmap_guard.py command hook")
-else:
-    if set(str(roadmap_entry.get("matcher", "")).split("|")) != {"Write", "Edit", "Bash", "Read", "Grep", "Glob"}:
-        fail("roadmap_guard.py PreToolUse matcher must be Write|Edit|Bash|Read|Grep|Glob")
-    if any(h.get("onFailure") == "block" for h in roadmap_entry.get("hooks", []) if "roadmap_guard.py" in hook_ref(h)):
-        fail("roadmap_guard.py must not set onFailure=block (it must not wedge other agents)")
+if any("roadmap_guard" in hook_ref(h) for e in hooks.get("PreToolUse", []) for h in e.get("hooks", []) if isinstance(h, dict)):
+    fail("roadmap_guard.py is retired and must not be wired into PreToolUse")
 if "roadmap-writer" in str(next((e.get("matcher") for e in hooks.get("SubagentStop", []) if isinstance(e, dict)), "")):
     fail("SubagentStop matcher must not include roadmap-writer")
-if "Bash(py -3 *roadmap_check.py *)" not in settings.get("permissions", {}).get("allow", []):
-    fail("settings must allow Bash(py -3 *roadmap_check.py *)")
+if "mcp__roadmap__*" not in settings.get("permissions", {}).get("allow", []):
+    fail("settings must allow mcp__roadmap__* (roadmap MCP tools)")
+# A tree without a root .mcp.json (cloud fixtures, package source) has no roadmap registration to check.
+mcp_json = PROJECT / ".mcp.json"
+roadmap_server = json.loads(mcp_json.read_text(encoding="utf-8")).get("mcpServers", {}).get("roadmap", {}) if mcp_json.is_file() else None
+if roadmap_server is not None and "mcp/roadmap_mcp/mcp/server.py" not in " ".join(roadmap_server.get("args", [])).replace("\\", "/"):
+    fail("root .mcp.json must register the roadmap MCP server under .claude/mcp/roadmap_mcp/mcp/server.py")
 
 session_end = hooks.get("SessionEnd", [])
 if not any(any(h.get("type") == "command" and "agent_guard.py" in hook_ref(h) for h in e.get("hooks", [])) for e in session_end):
@@ -360,9 +355,9 @@ def disallowed(name: str) -> set[str]:
     return set(list_field(agent_defs.get(name, {}).get("disallowedTools")))
 
 orch = agent_defs.get("orchestrator", {})
-if orch.get("tools") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer)":
-    fail("orchestrator must directly allow only stage leads, micro-reader, and roadmap-writer")
-if declared_tools("orchestrator") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer)":
+if orch.get("tools") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader)":
+    fail("orchestrator must directly allow only stage leads and micro-reader (no roadmap MCP tools)")
+if declared_tools("orchestrator") != "Agent(research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader)":
     fail("orchestrator must expose only approved Agent dispatch")
 if any(tool in declared_tools("orchestrator") for tool in ["Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebSearch", "WebFetch", "ToolSearch"]):
     fail("orchestrator must not have repository, shell, web, MCP, or tool-discovery tools")
@@ -371,7 +366,7 @@ for name, data in agent_defs.items():
     if data.get("model") not in allowed_models:
         fail(f"{name}: model {data.get('model')!r} is outside the two-model allowlist")
 orch_text = (AGENTS / "orchestrator.md").read_text(encoding="utf-8")
-for phrase in ["only permitted tool", "every file, search, shell, MCP, edit, or test operation runs inside an agent"]:
+for phrase in ["only permitted tool", "every file, search, shell, MCP, edit, or test operation, including roadmap reads and writes, runs inside an agent"]:
     if phrase.lower() not in orch_text.lower():
         fail(f"orchestrator instructions missing hard-boundary phrase: {phrase}")
 
@@ -381,13 +376,13 @@ if micro.get("tools") != "Read, Grep, Glob, mcp__gortex__explore, mcp__gortex__s
 if "Agent" not in disallowed("micro-reader"):
     fail("micro-reader must explicitly disallow Agent")
 
-for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker", "roadmap-writer"]:
+for name in ["research-worker", "plan-worker", "implementation-worker", "test-runner", "audit-worker"]:
     if "Agent" not in disallowed(name):
         fail(f"{name} must be a leaf and disallow Agent")
 
 expected_tools = {
     "research-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(research-worker, micro-reader), ToolSearch, mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
-    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader, roadmap-writer), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
+    "planning-lead": "Read, Grep, Glob, Agent(plan-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities, mcp__roadmap__roadmap_poll, mcp__roadmap__roadmap_query, mcp__roadmap__roadmap_add, mcp__roadmap__roadmap_plan, mcp__roadmap__roadmap_status, mcp__roadmap__roadmap_caveat",
     "implementation-lead": "Read, Grep, Glob, Edit, Write, Bash, Agent(implementation-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities, mcp__gortex__edit, mcp__gortex__refactor",
     "testing-lead": "Read, Grep, Glob, Bash, Agent(test-runner, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
     "audit-lead": "Read, Grep, Glob, WebSearch, WebFetch, Agent(audit-worker, micro-reader), mcp__gortex__explore, mcp__gortex__search, mcp__gortex__read, mcp__gortex__relations, mcp__gortex__trace, mcp__gortex__capabilities",
@@ -396,15 +391,10 @@ for name, expected in expected_tools.items():
     if declared_tools(name) != expected:
         fail(f"{name}: capability set drifted; expected {expected!r}")
 
-roadmap_writer = agent_defs.get("roadmap-writer", {})
-if roadmap_writer.get("tools") != "Read, Write, Edit, Bash":
-    fail("roadmap-writer tools must be exactly 'Read, Write, Edit, Bash'")
-if not {"Agent", "WebSearch", "WebFetch", "Glob", "Grep"}.issubset(disallowed("roadmap-writer")):
-    fail("roadmap-writer must disallow Agent, WebSearch, WebFetch, Glob, and Grep")
-if roadmap_writer.get("maxTurns") != 12:
-    fail("roadmap-writer maxTurns must be 12")
 if "permissionMode" in agent_defs.get("planning-lead", {}):
-    fail("planning-lead must not set permissionMode (plan mode would block its roadmap-writer dispatches)")
+    fail("planning-lead must not set permissionMode (its roadmap MCP writes need normal permissions)")
+if (AGENTS / "roadmap-writer.md").exists():
+    fail("agents/roadmap-writer.md is retired and must not ship")
 
 for name in ["testing-lead", "test-runner"]:
     if "Edit" not in disallowed(name) or "Write" not in disallowed(name):
@@ -443,7 +433,7 @@ for d in sorted(SKILLS.iterdir()):
 for missing in EXPECTED_SKILLS - skill_names:
     fail(f"missing required skill: {missing}")
 
-for skill_name in ["handoff-protocol", "implementation-protocol", "planning-protocol", "research-protocol", "verification-protocol", "audit-protocol", "roadmap-protocol"]:
+for skill_name in ["handoff-protocol", "implementation-protocol", "planning-protocol", "research-protocol", "verification-protocol", "audit-protocol"]:
     data, _ = load_frontmatter(SKILLS / skill_name / "SKILL.md")
     if data.get("user-invocable") is not False:
         fail(f"internal protocol skill {skill_name}: user-invocable must be false")
@@ -463,13 +453,12 @@ if context_skill.get("user-invocable") is not True:
 
 expected_preloads = {
     "research-lead": {"research-protocol", "handoff-protocol"},
-    "planning-lead": {"planning-protocol", "handoff-protocol", "milestone-planning"},
+    "planning-lead": {"planning-protocol", "handoff-protocol"},
     "implementation-lead": {"implementation-protocol", "handoff-protocol"},
     "implementation-worker": {"implementation-protocol"},
     "testing-lead": {"verification-protocol", "handoff-protocol"},
     "test-runner": {"verification-protocol"},
     "audit-lead": {"audit-protocol", "handoff-protocol"},
-    "roadmap-writer": {"roadmap-protocol"},
 }
 for name, expected in expected_preloads.items():
     actual = set(agent_defs.get(name, {}).get("skills", []) or [])
@@ -561,16 +550,17 @@ for name in ["research-lead", "planning-lead", "implementation-lead", "testing-l
         if phrase not in text:
             fail(f"{name}: missing propagation/playbook phrase: {phrase}")
 
-roadmap_protocol_text = (SKILLS / "roadmap-protocol" / "SKILL.md").read_text(encoding="utf-8")
 planning_lead_text = (AGENTS / "planning-lead.md").read_text(encoding="utf-8")
-for label, text in (("skills/roadmap-protocol", roadmap_protocol_text), ("orchestrator", orch_text)):
-    for phrase in ["ROADMAP OP", "roadmap-writer"]:
-        if phrase not in text:
-            fail(f"{label} missing roadmap phrase: {phrase}")
-if "roadmap-writer" not in planning_lead_text or "ROADMAP OP" not in planning_lead_text:
-    fail("planning-lead must document dispatching roadmap-writer with a ROADMAP OP header")
-if "roadmap-writer" not in task_rule_text or "ROADMAP OP" not in task_rule_text:
-    fail("task budget rule must document the roadmap-writer exemption")
+for phrase in ["roadmap_add", "roadmap_plan", "roadmap_status"]:
+    if phrase not in planning_lead_text:
+        fail(f"planning-lead must record milestones through the roadmap MCP ({phrase})")
+for phrase in ["planning-lead"]:
+    if phrase not in orch_text:
+        fail(f"orchestrator must reach the roadmap only by dispatching planning-lead ({phrase})")
+if "ROADMAP OP" in task_rule_text or "roadmap-writer" in task_rule_text:
+    fail("task budget rule must not describe the retired roadmap-writer")
+if "mcp__roadmap" not in task_rule_text:
+    fail("task budget rule must state that roadmap MCP calls are not Agent calls")
 
 # Audit/verification boundaries live in rules/30-stage-boundaries.md (rules/26 and rules/40 are gone).
 stage_rule = (RULES / "30-stage-boundaries.md").read_text(encoding="utf-8")
@@ -625,7 +615,7 @@ manifest_text = (ROOT / "MANIFEST.txt").read_text(encoding="utf-8")
 if "1.12.0" not in manifest_text:
     fail("MANIFEST.txt does not document 1.12.0")
 for needed in ("UPGRADE-1.7.0.md", "UPGRADE-1.8.0.md", "UPGRADE-1.9.0.md", "UPGRADE-1.10.0.md", "UPGRADE-1.11.0.md", "UPGRADE-1.12.0.md", "agentctl.py",
-               "agentctl_check.py", "milestone_check.py", "milestone-planning", "milestone-run", "session-handoff", "roadmap-writer", "roadmap_check.py", "roadmap_guard.py"):
+               "agentctl_check.py", "milestone-run", "session-handoff", "roadmap MCP", "roadmap-migration"):
     if needed not in manifest_text:
         fail(f"MANIFEST.txt does not reference {needed}")
 # 1.10.0 tone line: identical in CLAUDE.md and every agent definition.
@@ -650,15 +640,8 @@ vault_hits = [p.relative_to(PROJECT).as_posix() for p in vault_scan
               if p.exists() and re.search(r"vault|obsidian", p.read_text(encoding="utf-8"), re.I)]
 if vault_hits:
     fail("vault/obsidian text must not remain in hooks, settings, or agents (removed in 1.12.0): " + ", ".join(vault_hits))
-if "ROADMAP.md" not in manifest_text:
-    fail("MANIFEST.txt does not describe ROADMAP.md")
-writer_text = (AGENTS / "roadmap-writer.md").read_text(encoding="utf-8") if (AGENTS / "roadmap-writer.md").exists() else ""
-if "ROADMAP OP: add | plan Mn | mark Mn" not in writer_text:
-    fail("roadmap-writer.md must list the ops: add | plan Mn | mark Mn")
-if "6 lines" not in writer_text:
-    fail("roadmap-writer.md must cap its reply at 6 lines")
-if "hooks/roadmap_guard.py" not in writer_text:
-    fail("roadmap-writer.md must state that roadmap_guard.py confines its writes")
+if "ROADMAP.md" not in manifest_text or "roadmap MCP" not in manifest_text:
+    fail("MANIFEST.txt does not describe the roadmap MCP store and the ROADMAP.md view")
 cloud_infer_path = ROOT / "hooks" / "cloud_infer.py"
 cloud_infer_text = cloud_infer_path.read_text(encoding="utf-8") if cloud_infer_path.exists() else ""
 for gone in ("VAULT_TASKS", "<note>", "vault_guard"):
@@ -697,6 +680,6 @@ print(f"Required skills present: {len(EXPECTED_SKILLS)}; host extras permitted")
 print(f"Rules: {len(list(RULES.glob('*.md')))} total; required path-scoped rules validated")
 print(f"Required playbooks present: {len(EXPECTED_PLAYBOOKS)-1}; host extras permitted")
 print("Watchdogs: deterministic Agent guard + deterministic Stop guard + 1 SubagentStop prompt hook + SessionEnd cleanup")
-print("Roadmap: roadmap_guard PreToolUse + roadmap-writer leaf + roadmap-protocol skill; no vault, no UserPromptSubmit hook, SessionStart only the gortex script")
+print("Roadmap: roadmap MCP server (.mcp.json, mcp/roadmap_mcp) + planning-lead/orchestrator tools + roadmap-migration skill; no vault, no UserPromptSubmit hook, SessionStart only the gortex script")
 print("MCP: Context7 inline in research-lead only; Playwright opt-in (docs/MCP.md); host .mcp.json permitted")
 print("Runtime: hard Agent graph/budget guard is tested separately by runtime_contracts.py")

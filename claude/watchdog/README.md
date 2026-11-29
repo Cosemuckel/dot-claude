@@ -13,11 +13,9 @@ via `stop_hook_active`, and fails open on any error. The prompt layer covers `Pr
 
 ## Roadmap bookkeeping
 
-`orchestrator` (mark Mn) and `planning-lead` (add, plan Mn) may also call `roadmap-writer` (leaf, Haiku). Those calls carry a `ROADMAP OP: add|plan Mn|mark Mn`
-header instead of an ORCHESTRATION CONTROL block, are exempt from the descendant budget, and are capped at 16 per
-`prompt_id` by the deterministic guard; the semantic Agent watchdog always allows them. `hooks/roadmap_guard.py`
-(`PreToolUse` on `Write|Edit|Bash`) confines `roadmap-writer` to the root `ROADMAP.md` and to the roadmap validator and is
-inert for every other agent. There are no session-start hooks.
+Roadmap MCP calls (`mcp__roadmap__*`) are made only by `planning-lead`, which the Agent guard never sees as a separate
+call; the orchestrator reaches them by dispatching `planning-lead`, and each such dispatch counts as one Agent call. The store is the only write path for roadmap state; no PreToolUse hook confines
+roadmap writes. There are no session-start hooks beyond the gortex script.
 
 The watchdog does not choose technical solutions and does not require a particular valid implementation strategy.
 
@@ -25,11 +23,11 @@ The watchdog does not choose technical solutions and does not require a particul
 
 The allowed graph is:
 
-`orchestrator → {research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader, roadmap-writer}`
+`orchestrator → {research-lead, planning-lead, implementation-lead, testing-lead, audit-lead, micro-reader}`
 
 Each stage lead may use its own stage tools directly and may optionally spawn:
 - research-lead → research-worker, micro-reader
-- planning-lead → plan-worker, micro-reader, roadmap-writer
+- planning-lead → plan-worker, micro-reader
 - implementation-lead → implementation-worker, micro-reader
 - testing-lead → test-runner, micro-reader
 - audit-lead → audit-worker, micro-reader

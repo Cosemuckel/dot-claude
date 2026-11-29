@@ -90,22 +90,23 @@ hook also rejects `research-lead`/`planning-lead` for TRIVIAL/SMALL work. A prom
 review (`SubagentStop`); the former Agent-proportionality and Bash dump-guard prompt hooks were removed in 1.9.0.
 The completion hooks are not independent execution of tests.
 
-### Roadmap (1.12.0)
+### Roadmap (1.13.0)
 
 The project vault (1.5.0-1.11.0: `project-vault/`, branch `obsidian`, `vault_ctl`, `vault-keeper`, session hooks) is
 removed. Its upkeep cost (hooks per prompt, git worktree, schema migrations, user-edit sync) exceeded its value; input is
-now manual via the main chat. The single plan record is `ROADMAP.md` in the project root, written only by the Haiku
-`roadmap-writer` (confined by `hooks/roadmap_guard.py`) and checked by the read-only `tools/roadmap_check.py`; other plans
-and design documents live in the project's `docs/`. See `ROADMAP.md` in this folder.
+now manual via the main chat. The single plan record is the roadmap MCP store (`roadmap.db`, server `roadmap`, vendored in
+`.claude/mcp/roadmap_mcp`). Its tools write milestones, WPs, dependencies, and statuses with completion gates; the root
+`ROADMAP.md` is a generated view. Other plans and design documents live in the project's `docs/`. See `mcp/README.md`.
 
 Milestones are the plan layer above execution: a big request, or a finding too big for an inline fix, becomes one or more
-Milestones, each dissected into a WP table with dependencies, write scopes, and a call estimate. `planning-lead` records `add`/`plan Mn`
-itself via the writer and reports back only counts and one-sentence summaries (no tables relayed through main); the main
-session dispatches the writer only for `mark Mn` (cap 16 per prompt, budget-exempt) and runs ready WPs in parallel, one lead per WP, starting a
-WP only if its `calls` fit the remaining budget; status lives in `ROADMAP.md`, so a fresh prompt resumes. Build WPs are followed by a
+Milestones, each dissected into WPs with dependencies, write scopes, and a call estimate. `planning-lead` records them
+itself with `roadmap_add` and `roadmap_plan` and reports back only counts and one-sentence summaries (no tables relayed
+through main); the orchestrator reads the ready set with `roadmap_poll` and changes statuses with `roadmap_status`, runs
+ready WPs in parallel, one lead per WP, starting a WP only if its `calls` fit the remaining budget. MCP calls do not
+consume the descendant budget. Status lives in the store, so a fresh prompt resumes. Build WPs are followed by a
 surface test dispatched by main (implementers never test); deep checks are a separate final `review/full` WP. Trade-off: extra planner and writer calls
 for resumable, parallel, auditable execution; TRIVIAL/SMALL work skips it. Dropping the vault trades automatic user-edit
-detection and per-commit history (use the project's own git for `ROADMAP.md`) for far less machinery.
+detection and per-commit history (use the project's own git for the generated `ROADMAP.md`) for far less machinery.
 
 ## 10. Cost and context control
 

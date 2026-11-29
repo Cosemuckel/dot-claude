@@ -10,15 +10,16 @@ class sets the budget of descendant agent calls per user prompt.
 | MODERATE | cross-cutting, real ambiguity | 12 | when material | when it changes direction | independent work only |
 | COMPLEX | large, risky, multi-system | 24 | bounded | bounded | independent work only |
 
-Every descendant call counts; direct tool use inside a lead does not. `roadmap-writer` calls are exempt: they carry a
-`ROADMAP OP:` header instead of the control block, capped at 16 per prompt; sent by `planning-lead` (`add`, `plan Mn`) and the orchestrator (`mark Mn`).
+Every descendant call counts; direct tool use inside a lead does not. Roadmap bookkeeping uses the roadmap MCP tools
+(`mcp__roadmap__*`) from inside `planning-lead` only. The orchestrator has no roadmap tools, so each roadmap operation is
+an Agent(planning-lead) dispatch that counts against the budget like any other descendant call.
 
-Big requests become Milestones in the root ROADMAP.md (`milestone-planning` skill, `milestone-run` playbook);
-TRIVIAL/SMALL skip ROADMAP.md.
+Big requests become Milestones in the roadmap MCP store (`planning-lead` rules, `milestone-run` playbook);
+TRIVIAL/SMALL skip the roadmap.
 
 ## Control block
 
-Every `Agent` handoff (except `roadmap-writer`) starts with:
+Every `Agent` handoff starts with:
 
 ```text
 ORCHESTRATION CONTROL

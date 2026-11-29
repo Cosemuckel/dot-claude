@@ -137,31 +137,28 @@ hygiene. Live Claude Code trace testing remains environment-dependent.
 
 ## 1.10.0 milestones
 
-`milestone_check.py` exercises the milestone/work-package layer offline in temp projects: seeding and migration,
-the root `ROADMAP.md` format validator (`tools/roadmap_check.py`: ids, cycles, matrix, WP rules, `--ready`), the
-`roadmap_guard.py` path and command allowance, and the `agent_guard.py` roadmap-writer cap (16) and ops
-(`add|plan Mn|mark Mn`). Run with `py -3 -B evals/milestone_check.py`. Since 1.12.0 the vault suites are gone;
-`runtime_contracts.py` and `structural_check.py` pin the current VERSION and the shared voice line in `CLAUDE.md` and every agent.
+The 1.10.0 milestone suite (`milestone_check.py`, the `roadmap_check.py` validator, and the `roadmap_guard.py` hook) is
+retired in 1.13.0; the roadmap is the roadmap MCP store. `runtime_contracts.py` and `structural_check.py` pin the current
+VERSION, the shared voice line in `CLAUDE.md` and every agent, and that the retired files do not ship.
 
 ## 1.6.0 upgrader and context size
 
 `kit_upgrade_check.py` tests `tools/kit_upgrade.py` offline in temporary directories. `structural_check.py` asserts that
 always-loaded context (CLAUDE.md + unscoped rules) stays within 8,000 bytes.
 
-## 1.12.0 roadmap focus
+## 1.13.0 roadmap MCP
 
-Offline checks cover the `roadmap_check.py` validator, the `roadmap_guard.py` confinement, and the `agent_guard.py`
-roadmap-writer exemption and cap, in temporary directories only.
-
-Behaviours that cannot be tested offline and need a live Claude Code session:
-1. A QUESTION prompt records nothing; a TRIVIAL/SMALL request skips the roadmap flow; a big request becomes a planned
-   Milestone in the root `ROADMAP.md` (writer `add`), is dissected (`plan Mn`), run in waves (`mark Mn`), then closed.
-2. Only `planning-lead` (add, plan Mn) and the main session (mark Mn) dispatch `roadmap-writer`; no other lead does, and
-   `planning-lead` returns only counts and one-sentence summaries to main.
-3. A tester finding too big for an inline fix becomes a new fix-series Milestone (`M1000+`) via writer `add`.
-4. An M becomes `done` only after the final `review/full` PASS; a WP failing after one rework is `blocked`.
-5. A real `roadmap-writer` Write outside `ROADMAP.md` or a Bash command other than the validator is blocked.
-6. The writer's status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).
+The roadmap is the `roadmap` MCP server (`mcp/roadmap_mcp`); no offline suite covers it here (its tests live under
+`mcp/roadmap_mcp/mcp/tests`). Behaviours that need a live Claude Code session:
+1. A QUESTION prompt records nothing; a TRIVIAL/SMALL request skips the roadmap flow; a big request becomes planned
+   Milestones in the roadmap store (`planning-lead` `roadmap_add`), is dissected (`plan Mn`), run in waves (`poll L2`,
+   `mark`), then closed.
+2. Only `planning-lead` calls `mcp__roadmap__*` write tools; the orchestrator has no roadmap tools and dispatches
+   `planning-lead` for each operation; `planning-lead` returns only counts and one-sentence summaries to main.
+3. A tester finding too big for an inline fix becomes a new fix-series Milestone (`M1000+`) via `roadmap_add`.
+4. An M becomes `done` only after the final `review/full` PASS (the store's gates enforce it); a WP failing after one
+   rework is marked `blocked`.
+5. The `planning-lead` status lines never trip the Stop guard (no "done/complete" wording alongside FAIL/INCONCLUSIVE).
 
 ## 1.4.2 policy focus
 

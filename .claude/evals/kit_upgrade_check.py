@@ -118,18 +118,18 @@ def assert_custom_preserved(project, label):
           "Bash(echo custom)" in settings["permissions"]["allow"]
           and any(h.get("args") == ["custom-hook"] for g in settings["hooks"]["PostToolUse"] for h in g["hooks"])
           and settings["env"]["MY_VAR"] == "1")
-    check(f"{label}: roadmap guard hook added, no vault hooks or Bash entry",
-          any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"].get("PreToolUse", []))
-          and "vault" not in json.dumps(settings["hooks"]) and "Bash(py -3 *roadmap_check.py *)" in settings["permissions"]["allow"]
+    check(f"{label}: no roadmap guard hook or checker entry, no vault hooks or Bash entry",
+          not any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"].get("PreToolUse", []))
+          and "vault" not in json.dumps(settings["hooks"]) and "Bash(py -3 *roadmap_check.py *)" not in settings["permissions"]["allow"]
           and not any("vault" in entry for entry in settings["permissions"]["allow"]))
     check(f"{label}: colliding env value kept", settings["env"]["MAX_MCP_OUTPUT_TOKENS"] == "5000")
     check(f"{label}: kit file replaced", (claude / "CLAUDE.md").read_bytes() == (SRC / "CLAUDE.md").read_bytes())
     check(f"{label}: ledger version",
           json.loads((claude / ".kit-state.json").read_text())["kit_version"] == (SRC / "VERSION").read_text().strip())
     ledger = json.loads((claude / ".kit-state.json").read_text())
-    check(f"{label}: ledger records kit 1.12.0 without a vault schema field",
-          ledger["kit_version"] == "1.12.0" and "vault_schema_version" not in ledger
-          and "docs/UPGRADE-1.12.0.md" in ledger["files"] and "hooks/vault_ctl.py" not in ledger["files"],
+    check(f"{label}: ledger records kit 1.13.0 without a vault schema field",
+          ledger["kit_version"] == "1.13.0" and "vault_schema_version" not in ledger
+          and "docs/UPGRADE-1.13.0.md" in ledger["files"] and "hooks/vault_ctl.py" not in ledger["files"],
           {k: ledger.get(k) for k in ("kit_version", "vault_schema_version")})
 
 
@@ -494,10 +494,10 @@ def main():
                 gone = [r for r in retired_vault if r not in modified_keep]
                 check(f"{label}: unmodified vault files removed", all(not (claude / r).exists() for r in gone))
                 settings = json.loads((claude / "settings.json").read_text())
-                check(f"{label}: settings lose vault hooks and Bash entry, gain roadmap guard and checker entry",
+                check(f"{label}: settings lose vault and roadmap guard/checker entries",
                       "vault" not in json.dumps(settings["hooks"]) and not any("vault" in e for e in settings["permissions"]["allow"])
-                      and any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"]["PreToolUse"])
-                      and "Bash(py -3 *roadmap_check.py *)" in settings["permissions"]["allow"]
+                      and not any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"].get("PreToolUse", []))
+                      and "Bash(py -3 *roadmap_check.py *)" not in settings["permissions"]["allow"]
                       and len(settings["hooks"].get("SessionStart", [])) == 1
                       and "gortex_session_start.ps1" in json.dumps(settings["hooks"]["SessionStart"])
                       and "UserPromptSubmit" not in settings["hooks"],
@@ -505,10 +505,11 @@ def main():
                 check(f"{label}: emptied skills/vault-protocol directory removed, skills/ kept",
                       not (claude / "skills" / "vault-protocol").exists() and (claude / "skills").is_dir())
                 ledger = json.loads((claude / ".kit-state.json").read_text())
-                check(f"{label}: roadmap tooling installed, ledger is 1.12.0 without a vault schema field",
-                      all((claude / r).is_file() for r in ("hooks/roadmap_guard.py", "tools/roadmap_check.py",
-                                                           "agents/roadmap-writer.md", "docs/UPGRADE-1.12.0.md"))
-                      and "vault_schema_version" not in ledger and ledger["kit_version"] == "1.12.0", str(ledger.get("kit_version")))
+                check(f"{label}: roadmap tooling retired, ledger is 1.13.0 without a vault schema field",
+                      not any((claude / r).exists() for r in ("hooks/roadmap_guard.py", "tools/roadmap_check.py",
+                                                              "agents/roadmap-writer.md"))
+                      and (claude / "docs" / "UPGRADE-1.13.0.md").is_file()
+                      and "vault_schema_version" not in ledger and ledger["kit_version"] == "1.13.0", str(ledger.get("kit_version")))
                 check(f"{label}: project-vault/ and ROADMAP.md untouched",
                       tree(p / "project-vault") == vault_state and (p / "ROADMAP.md").read_bytes() == roadmap_bytes)
                 snap = tree(p)
@@ -562,13 +563,13 @@ def main():
         # read-only destination files (Windows os.replace/unlink) are replaced, and rolled back exactly
         src2 = tmp / "src2"
         copy_tree(SRC, src2)
-        for rel in ("hooks/roadmap_guard.py", "rules/110-documentation.md"):
+        for rel in ("hooks/agent_guard.py", "rules/110-documentation.md"):
             with open(src2 / rel, "a", newline="") as handle:
                 handle.write("\n# next kit release\n" if rel.endswith(".py") else "\nnext kit release\n")
         p = tmp / "readonly"
         p.mkdir()
         run(p, "--apply")
-        readonly_files = [p / ".claude" / "hooks" / "roadmap_guard.py", p / ".claude" / "rules" / "110-documentation.md"]
+        readonly_files = [p / ".claude" / "hooks" / "agent_guard.py", p / ".claude" / "rules" / "110-documentation.md"]
         for f in readonly_files:
             os.chmod(f, stat.S_IREAD)
         before, before_ro = tree(p), read_only_map(p)

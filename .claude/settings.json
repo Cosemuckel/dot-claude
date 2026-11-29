@@ -14,8 +14,8 @@
       "Write(.claude/cloud.json)"
     ],
     "allow": [
-      "Bash(py -3 *roadmap_check.py *)",
-      "Bash(py -3 *agentctl.py *)"
+      "Bash(py -3 *agentctl.py *)",
+      "mcp__roadmap__*"
     ]
   },
   "hooks": {
@@ -50,20 +50,6 @@
             ],
             "timeout": 5,
             "onFailure": "block"
-          }
-        ]
-      },
-      {
-        "matcher": "Write|Edit|Bash|Read|Grep|Glob",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "py",
-            "args": [
-              "-3",
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/roadmap_guard.py"
-            ],
-            "timeout": 5
           }
         ]
       }

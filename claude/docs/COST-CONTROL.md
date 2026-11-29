@@ -23,7 +23,6 @@ Current package policy:
 - plan-worker: `claude-sonnet-5-5` / low;
 - test-runner: `claude-haiku-5-5` / medium;
 - audit-worker: `claude-sonnet-5-5` / medium;
-- roadmap-writer: `claude-haiku-5-5` / low;
 - orchestrator, planning-lead, audit-lead: `claude-sonnet-5-5` / medium;
 - research-lead, testing-lead: `claude-haiku-5-5` / high;
 - implementation-lead: `claude-sonnet-5-5` / high;
