@@ -139,6 +139,9 @@ ROOT_PREFIX = "project:"
 ROOT_FILES = (ROOT_MCP,)
 ROADMAP_MCP_ENTRY = {"command": "py", "args": ["-3", ".claude/mcp/roadmap_mcp/mcp/server.py"],
                      "env": {"ROADMAP_MCP_DB": "roadmap.db"}}
+# The 1.13.0 root entry used ${CLAUDE_PROJECT_DIR} (which Claude Code does not expand); it is replaced silently, not a conflict.
+LEGACY_ROADMAP_MCP_ENTRY = {"command": "py", "args": ["-3", "${CLAUDE_PROJECT_DIR}/.claude/mcp/roadmap_mcp/mcp/server.py"],
+                            "env": {"ROADMAP_MCP_DB": "${CLAUDE_PROJECT_DIR}/roadmap.db"}}
 
 
 def load_json(path, what):
@@ -300,7 +303,8 @@ def plan_root_mcp(project):
     """Merge the canonical roadmap registration into the project-root .mcp.json.
 
     Returns (action, bytes, patch) with action add | replace | keep | conflict. A user-customized roadmap entry is
-    never overwritten: the live file stays, and the canonical form is reported as a conflict patch.
+    never overwritten: the live file stays, and the canonical form is reported as a conflict patch. The exact legacy
+    1.13.0 roadmap entry is replaced like a missing one (planned as a normal replace, journaled like other root writes).
     """
     path = project / ROOT_MCP
     if is_link(path):
@@ -317,7 +321,7 @@ def plan_root_mcp(project):
     live = servers.get("roadmap")
     if live == ROADMAP_MCP_ENTRY:
         return "keep", None, None
-    if live is None:
+    if live is None or live == LEGACY_ROADMAP_MCP_ENTRY:
         doc["mcpServers"] = {**servers, "roadmap": ROADMAP_MCP_ENTRY}
         return "replace", (json.dumps(doc, indent=2) + "\n").encode("utf-8"), None
     diff = difflib.unified_diff(

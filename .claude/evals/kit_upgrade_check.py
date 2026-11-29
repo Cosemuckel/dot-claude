@@ -644,6 +644,36 @@ def main():
         code, _, err = run(p, "--apply", source=old_src)
         check("source older than installed refused, nothing changed", code == 1 and "newer" in err and tree(p) == before)
 
+        # root .mcp.json: the exact legacy 1.13.0 roadmap entry is replaced silently; a customized entry stays a conflict
+        p = tmp / "root-mcp-legacy"
+        p.mkdir()
+        run(p, "--apply")
+        root_mcp = p / ".mcp.json"
+        legacy_doc = {"mcpServers": {"gortex": {"command": "gortex", "args": ["mcp"]},
+                                     "roadmap": kit_upgrade.LEGACY_ROADMAP_MCP_ENTRY}}
+        root_mcp.write_text(json.dumps(legacy_doc, indent=2) + "\n")
+        code, out, _ = run(p, "--apply")
+        doc = json.loads(root_mcp.read_text())
+        check("root mcp: legacy 1.13.0 roadmap entry replaced by the canonical entry, exit 0, other servers kept",
+              code == 0 and doc["mcpServers"]["roadmap"] == kit_upgrade.ROADMAP_MCP_ENTRY
+              and doc["mcpServers"]["gortex"] == legacy_doc["mcpServers"]["gortex"]
+              and not (p / ".claude" / "upgrade-conflicts" / ".mcp.json.patch").exists(), out[-300:])
+        snap = tree(p)
+        code, out, _ = run(p, "--apply")
+        check("root mcp: re-run after the legacy upgrade is a no-op",
+              code == 0 and tree(p) == snap and "No changes" in out, out[-300:])
+
+        p = tmp / "root-mcp-custom"
+        p.mkdir()
+        run(p, "--apply")
+        custom = dict(kit_upgrade.ROADMAP_MCP_ENTRY, env={"ROADMAP_MCP_DB": "D:/roadmap/roadmap.db"})
+        (p / ".mcp.json").write_text(json.dumps({"mcpServers": {"roadmap": custom}}, indent=2) + "\n")
+        before_root = (p / ".mcp.json").read_bytes()
+        code, out, _ = run(p, "--apply")
+        check("root mcp: customized roadmap entry is a conflict: exit 2, live file untouched, patch written",
+              code == 2 and (p / ".mcp.json").read_bytes() == before_root
+              and (p / ".claude" / "upgrade-conflicts" / ".mcp.json.patch").is_file(), out[-300:])
+
         link_safety_checks(tmp)
     finally:
         make_tree_writable(tmp)

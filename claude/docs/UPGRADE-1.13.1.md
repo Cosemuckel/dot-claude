@@ -10,7 +10,7 @@ on spawn, so the server exited at once.
    server (for example `gortex`):
    `"roadmap": {"command": "py", "args": ["-3", ".claude/mcp/roadmap_mcp/mcp/server.py"], "env": {"ROADMAP_MCP_DB": "roadmap.db"}}`.
 3. A `roadmap` entry you customized is never overwritten. It is reported as a conflict (exit 2), and the canonical form
-   is written to `.claude/upgrade-conflicts/.mcp.json.patch`. Merge it by hand.
+   is written to `.claude/upgrade-conflicts/.mcp.json.patch`. Merge it by hand. The exact 1.13.0 `roadmap` entry (with `${CLAUDE_PROJECT_DIR}`) is not a customization: it is replaced silently with the canonical entry.
 4. `.claude/.mcp.json` is retired: deleted when unmodified, kept and reported when modified.
 5. Start a new Claude Code session. Approve the project server `roadmap` when Claude Code asks; `/mcp` should list it.
 
