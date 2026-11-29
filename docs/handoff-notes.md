@@ -38,7 +38,7 @@ the five repo jobs, and `smoke`/`--bench` run all five (the earlier "uncommitted
   codes, 404/auth must not trip the breaker, `models` command, mocks/docs, one `smoke` run from pumpfun-bot.
 - [ ] Install kit 1.12.0 into `pumpfun-bot` (only `study_platform_2-0` is upgraded): run
   `claude/tools/kit_upgrade.py --check`, then `--apply`.
-- [ ] Install kit 1.12.0 into THIS repo's live `.claude/` (still stale v1.4.2, 34 rules; `claude/` is the source).
+- [x] Install kit into THIS repo's live `.claude/` (done: 1.13.0; 2026-11-29 `--check` was a no-op, no drift). Rules: `KIT-INSTALL.md`.
 - [ ] In `study_platform_2-0` new session: tell it the system changed (no vault); move the roadmap into the
   project root as `ROADMAP.md` in the new format (see `claude/docs/UPGRADE-1.12.0.md`), put other plans in
   `docs/`, then delete `project-vault/` and the `obsidian` branch; restart the session to load new
