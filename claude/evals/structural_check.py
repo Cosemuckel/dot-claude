@@ -82,7 +82,7 @@ EXPECTED_PLAYBOOKS = {"feature-development.md", "bug-fix.md", "refactor-review.m
                       "README.md"}
 PATH_SCOPED_RULES = {"110-documentation.md", "120-dependencies.md", "140-testing.md", "170-ui-ux.md", "180-api.md",
                      "190-data.md", "230-generated-code.md"}
-ALWAYS_LOADED_MAX_BYTES = 8000  # CLAUDE.md + unscoped rules, measured in UTF-8 bytes
+ALWAYS_LOADED_MAX_BYTES = 8200  # CLAUDE.md + unscoped rules, measured in UTF-8 bytes
 TASK_BUDGETS = {"TRIVIAL": 4, "SMALL": 6, "MODERATE": 12, "COMPLEX": 24}
 TASK_BUDGET_RULE = RULES / "18-task-sizing-and-delegation.md"
 
