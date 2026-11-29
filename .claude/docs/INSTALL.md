@@ -94,7 +94,7 @@ target or automatically enter implementation.
 
 ## Roadmap
 
-Since 1.12.0 there is no vault and no `SessionStart`/`UserPromptSubmit` hook. Big requests are recorded in `ROADMAP.md`
+Since 1.12.0 there is no vault and no `UserPromptSubmit` hook. The only `SessionStart` hook is `hooks/gortex_session_start.ps1` (repo-scoped, non-blocking): it starts the shared gortex daemon if it is down and tracks this repo, and it exits 0 silently when `gortex` is not on PATH. Big requests are recorded in `ROADMAP.md`
 in the project root by `roadmap-writer` (see [`ROADMAP.md`](ROADMAP.md)); it needs Python 3 for `tools/roadmap_check.py`.
 When upgrading from 1.11.x or earlier with a user-edited `settings.json`, remove the old vault hooks manually (see
 [`UPGRADE-1.12.0.md`](UPGRADE-1.12.0.md)).

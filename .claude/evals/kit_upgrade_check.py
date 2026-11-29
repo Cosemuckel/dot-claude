@@ -498,7 +498,9 @@ def main():
                       "vault" not in json.dumps(settings["hooks"]) and not any("vault" in e for e in settings["permissions"]["allow"])
                       and any("roadmap_guard.py" in json.dumps(g) for g in settings["hooks"]["PreToolUse"])
                       and "Bash(py -3 *roadmap_check.py *)" in settings["permissions"]["allow"]
-                      and "SessionStart" not in settings["hooks"] and "UserPromptSubmit" not in settings["hooks"],
+                      and len(settings["hooks"].get("SessionStart", [])) == 1
+                      and "gortex_session_start.ps1" in json.dumps(settings["hooks"]["SessionStart"])
+                      and "UserPromptSubmit" not in settings["hooks"],
                       json.dumps(settings["hooks"])[:300])
                 check(f"{label}: emptied skills/vault-protocol directory removed, skills/ kept",
                       not (claude / "skills" / "vault-protocol").exists() and (claude / "skills").is_dir())
