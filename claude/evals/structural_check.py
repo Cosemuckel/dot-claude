@@ -637,8 +637,7 @@ for agent_path in sorted(AGENTS.glob("*.md")):
     if agent_path.stem in EXPECTED_AGENTS and TONE_LINE not in agent_path.read_text(encoding="utf-8"):
         fail(f"agents/{agent_path.name} is missing the 1.10.0 tone line")
 # 1.11.0 voice line: identical in CLAUDE.md and every agent definition (agents name the agent type they dispatch to).
-VOICE_LINE = ('Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), '
-              'never "I have launched an agent to ...".')
+VOICE_LINE = "Quiet: no narration of dispatches or waits. With background agents running and nothing else to do, end the turn with no text; never '...'."
 if VOICE_LINE not in claude_text:
     fail("CLAUDE.md is missing the 1.11.0 voice line")
 for agent_path in sorted(AGENTS.glob("*.md")):

@@ -9,7 +9,7 @@ Permitted model IDs: `claude-sonnet-5-5` and `claude-haiku-5-5`; agent frontmatt
 
 - One question, one answer; one task, one result. Stop when the result is ready and verified.
 - Think before implementing, but no endless bureaucratic planning: plan -> execute. Keep text production and reading as small as possible, without sacrificing quality.
-- Voice: say "dispatching `<agent-type>` to do that" (name the agent type, subagents included), never "I have launched an agent to ...".
+- Quiet: no narration of dispatches or waits. With background agents running and nothing else to do, end the turn with no text; never '...'.
 - Before the first agent call, classify intent (`CHANGE`, `DIAGNOSE`, `AUDIT`, `QUESTION`) and size (TRIVIAL, SMALL,
   MODERATE, COMPLEX); size sets the descendant-agent budget (`rules/18`).
 - Never claim completion without verification evidence; audits and diagnoses never modify the target.
